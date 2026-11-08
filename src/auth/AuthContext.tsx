@@ -26,6 +26,7 @@ interface LocalAccount {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const localAccountKey = 'aisec-local-account';
 const localSessionKey = 'aisec-local-session';
+const seededAdminEmail = 'admin@aisec.local';
 
 function readLocalAccount(): LocalAccount | null {
   const stored = localStorage.getItem(localAccountKey);
@@ -71,20 +72,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const signIn = async (email: string, password: string): Promise<AuthResult> => {
+  const signIn = async (usernameOrEmail: string, password: string): Promise<AuthResult> => {
     if (supabase) {
+      // Supabase Auth requires an email. Map the documented local demo username
+      // to the seeded local account; other values are treated as email addresses.
+      const email = usernameOrEmail === 'admin' ? seededAdminEmail : usernameOrEmail;
       const result = await supabase.auth.signInWithPassword({ email, password });
       return { error: result.error?.message ?? null };
     }
 
     const account = readLocalAccount();
     // Demo credentials are available only when the real account service is not configured.
-    const isDemoLogin = email === 'admin' && password === 'ai_dec';
-    if ((!account || account.email !== email || account.password !== password) && !isDemoLogin) {
+    const isDemoLogin = usernameOrEmail === 'admin' && password === 'ai_dec';
+    if ((!account || account.email !== usernameOrEmail || account.password !== password) && !isDemoLogin) {
       return { error: 'The email or password is not correct.' };
     }
 
-    const nextUser: AuthUser = { email: isDemoLogin ? 'admin' : account?.email ?? email, user_metadata: { display_name: isDemoLogin ? 'Amelia Rahman' : account?.displayName ?? email } };
+    const nextUser: AuthUser = { email: isDemoLogin ? 'admin' : account?.email ?? usernameOrEmail, user_metadata: { display_name: isDemoLogin ? 'Amelia Rahman' : account?.displayName ?? usernameOrEmail } };
     localStorage.setItem(localSessionKey, JSON.stringify(nextUser));
     setUser(nextUser);
     return { error: null };
