@@ -3,10 +3,12 @@
 
 do $$
 declare
-  demo_user_id constant uuid := '00000000-0000-4000-8000-000000000001';
+  demo_user_id uuid;
   demo_email constant text := 'admin@aisec.local';
 begin
-  if not exists (select 1 from auth.users where email = demo_email) then
+  select id into demo_user_id from auth.users where email = demo_email;
+
+  if demo_user_id is null then
     insert into auth.users (
       instance_id,
       id,
@@ -25,7 +27,7 @@ begin
       recovery_token
     ) values (
       '00000000-0000-0000-0000-000000000000',
-      demo_user_id,
+      '00000000-0000-4000-8000-000000000001',
       'authenticated',
       'authenticated',
       demo_email,
@@ -39,10 +41,15 @@ begin
       '',
       '',
       ''
-    );
+    ) returning id into demo_user_id;
+  else
+    -- Keep repeated local seed runs usable and restore the documented demo password.
+    update auth.users
+    set encrypted_password = extensions.crypt('ai_dec', extensions.gen_salt('bf')),
+        email_confirmed_at = coalesce(email_confirmed_at, now()),
+        updated_at = now()
+    where id = demo_user_id;
   end if;
-
-  select id into demo_user_id from auth.users where email = demo_email;
 
   if not exists (
     select 1 from auth.identities
