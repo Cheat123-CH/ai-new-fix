@@ -4,6 +4,7 @@ import Layout from '@/components/layout/Layout';
 import type { PageKey } from '@/components/layout/Sidebar';
 import Button from '@/components/ui/Button';
 import Toggle from '@/components/ui/Toggle';
+import { useAuth } from '@/auth/AuthContext';
 import { loadAdminSettings, saveAdminSettings } from '@/data/adminSettings';
 
 interface SettingsData {
@@ -40,12 +41,13 @@ interface SettingsData {
 
 type FieldErrors = Record<string, string>;
 type NumericGroup = 'heartbeat' | 'thresholds';
+const CAMBODIA_TIMEZONE = 'UTC+07:00 — Asia/Phnom_Penh (Cambodia)';
 
 const defaults: SettingsData = {
   displayName: 'Amelia Rahman',
   jobTitle: 'Security Administrator',
   email: 'amelia.rahman@aisec.institute.internal',
-  profilePreferences: { timezone: '(UTC+08:00) Kuala Lumpur', language: 'English (UK)' },
+  profilePreferences: { timezone: CAMBODIA_TIMEZONE, language: 'English' },
   security: {
     mfa: true,
     realTimeMonitoring: true,
@@ -55,12 +57,7 @@ const defaults: SettingsData = {
     tamperProtection: true,
     readOnlyAnalystMode: false,
   },
-  heartbeat: {
-    agentIntervalSeconds: 30,
-    offlineThresholdSeconds: 90,
-    sessionTimeoutMinutes: 30,
-    commandTimeoutSeconds: 120,
-  },
+  heartbeat: { agentIntervalSeconds: 30, offlineThresholdSeconds: 90, sessionTimeoutMinutes: 30, commandTimeoutSeconds: 120 },
   thresholds: {
     failedLogons: 5,
     fileModificationsPerMinute: 120,
@@ -72,6 +69,15 @@ const defaults: SettingsData = {
     aggressivePrivilegedAccountHeuristics: true,
   },
 };
+
+const timezoneOptions = [
+  CAMBODIA_TIMEZONE,
+  'UTC+00:00 — Europe/London (United Kingdom)',
+  'UTC+01:00 — Europe/Berlin (Germany)',
+  'UTC+05:30 — Asia/Kolkata (India)',
+  'UTC+08:00 — Asia/Kuala_Lumpur (Malaysia)',
+  'UTC+10:00 — Australia/Sydney (Australia)',
+];
 
 const labels: Record<string, string> = {
   mfa: 'Require multi-factor authentication',
@@ -103,7 +109,6 @@ const sections = [
   ['heartbeat', 'Heartbeat & timeouts'],
   ['thresholds', 'Alert thresholds'],
 ] as const;
-
 type SectionId = (typeof sections)[number][0];
 
 // Makes a separate copy so draft edits cannot change the saved snapshot.
@@ -111,20 +116,24 @@ function copySettings(settings: SettingsData): SettingsData {
   return JSON.parse(JSON.stringify(settings)) as SettingsData;
 }
 
-// Displays a labeled input and any validation message for that field.
+// Normalizes old profile values to the current Cambodia timezone and English-only options.
+function normalizeLoadedSettings(settings: SettingsData): SettingsData {
+  const normalized = copySettings(settings);
+  if (normalized.profilePreferences.timezone === '(UTC+08:00) Kuala Lumpur') {
+    normalized.profilePreferences.timezone = CAMBODIA_TIMEZONE;
+  }
+  normalized.profilePreferences.language = 'English';
+  return normalized;
+}
+
+// Displays an input and any validation message for its field.
 function Field({ label, value, onChange, type = 'text', min, max, error }: {
-  label: string;
-  value: string | number;
-  onChange: (value: string) => void;
-  type?: string;
-  min?: number;
-  max?: number;
-  error?: string;
+  label: string; value: string | number; onChange: (value: string) => void;
+  type?: string; min?: number; max?: number; error?: string;
 }) {
   return <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">
     {label}
-    <input type={type} value={Number.isNaN(value) ? '' : value} min={min} max={max}
-      onChange={(event) => onChange(event.target.value)} aria-invalid={Boolean(error)}
+    <input type={type} value={Number.isNaN(value) ? '' : value} min={min} max={max} onChange={(event) => onChange(event.target.value)} aria-invalid={Boolean(error)}
       className={`w-full rounded-lg border bg-white px-3 py-2.5 text-sm text-navy-800 focus:outline-none focus:ring-2 ${error ? 'border-red-400 focus:border-red-400 focus:ring-red-100' : 'border-navy-200 focus:border-aisec-400 focus:ring-aisec-100'}`} />
     {error && <span className="text-xs font-normal text-red-600">{error}</span>}
   </label>;
@@ -138,7 +147,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   </section>;
 }
 
-// Checks required profile text, email format, and the supported numeric ranges.
+// Checks required profile text, email format, and supported numeric ranges.
 function validateSettings(settings: SettingsData): FieldErrors {
   const errors: FieldErrors = {};
   if (!settings.displayName.trim()) errors.displayName = 'Enter a display name.';
@@ -146,7 +155,6 @@ function validateSettings(settings: SettingsData): FieldErrors {
   if (!settings.email.trim()) errors.email = 'Enter an email address.';
   else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email.trim())) errors.email = 'Enter a valid email address.';
   if (!settings.profilePreferences.timezone) errors.timezone = 'Choose a time zone.';
-  if (!settings.profilePreferences.language) errors.language = 'Choose a language.';
 
   const ranges: { group: NumericGroup; key: string; label: string; min: number; max: number }[] = [
     { group: 'heartbeat', key: 'agentIntervalSeconds', label: 'Agent heartbeat interval', min: 10, max: 300 },
@@ -160,19 +168,16 @@ function validateSettings(settings: SettingsData): FieldErrors {
     { group: 'thresholds', key: 'minimumConfidencePercent', label: 'Minimum confidence', min: 1, max: 100 },
     { group: 'thresholds', key: 'alertRetentionDays', label: 'Alert retention', min: 30, max: 3650 },
   ];
-
   for (const range of ranges) {
     const value = settings[range.group][range.key as keyof SettingsData[NumericGroup]];
-    if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
-      errors[`${range.group}.${range.key}`] = `${range.label} must be a whole number.`;
-    } else if (value < range.min || value > range.max) {
-      errors[`${range.group}.${range.key}`] = `Enter a value from ${range.min} to ${range.max}.`;
-    }
+    if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) errors[`${range.group}.${range.key}`] = `${range.label} must be a whole number.`;
+    else if (value < range.min || value > range.max) errors[`${range.group}.${range.key}`] = `Enter a value from ${range.min} to ${range.max}.`;
   }
   return errors;
 }
 
 export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) => void }) {
+  const { updateDisplayName } = useAuth();
   const [settings, setSettings] = useState<SettingsData>(() => copySettings(defaults));
   const [savedSettings, setSavedSettings] = useState<SettingsData>(() => copySettings(defaults));
   const [active, setActive] = useState<SectionId>('profile');
@@ -181,49 +186,43 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
   const [notice, setNotice] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const isDirty = useMemo(() => JSON.stringify(settings) !== JSON.stringify(savedSettings), [settings, savedSettings]);
 
-  // Loads saved settings on page open so values survive refresh and sign-in changes.
+  // Loads saved settings on page open so values remain after refresh.
   useEffect(() => {
     let mounted = true;
     loadAdminSettings(defaults)
       .then((loaded) => {
         if (!mounted) return;
-        const clean = copySettings(loaded as SettingsData);
+        const clean = normalizeLoadedSettings(loaded as SettingsData);
         setSettings(clean);
         setSavedSettings(clean);
       })
-      .catch((error: unknown) => {
-        if (mounted) setNotice(error instanceof Error ? `Could not load settings: ${error.message}` : 'Could not load settings.');
-      })
+      .catch((error: unknown) => { if (mounted) setNotice(error instanceof Error ? `Could not load settings: ${error.message}` : 'Could not load settings.'); })
       .finally(() => { if (mounted) setLoading(false); });
-    return () => {
-      mounted = false;
-      if (timer.current) clearTimeout(timer.current);
-    };
+    return () => { mounted = false; if (timer.current) clearTimeout(timer.current); };
   }, []);
 
-  // Shows a short status message after loading, saving, or resetting.
+  // Shows a temporary status message.
   const showNotice = (message: string) => {
     setNotice(message);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setNotice(''), 4000);
   };
 
-  // Updates a top-level profile field and clears that field's old error.
+  // Updates a profile field and clears its validation error.
   const updateTop = (key: 'displayName' | 'jobTitle' | 'email', value: string) => {
     setSettings((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: '' }));
   };
 
-  // Updates one setting in a nested section and clears its old error.
+  // Updates a nested setting and clears its validation error.
   const updateMap = (group: 'profilePreferences' | 'security' | 'heartbeat' | 'thresholds', key: string, value: string | number | boolean) => {
     setSettings((current) => ({ ...current, [group]: { ...current[group], [key]: value } }));
     setErrors((current) => ({ ...current, [`${group}.${key}`]: '' }));
   };
 
-  // Validates all sections and saves only those four sections to Supabase or demo storage.
+  // Validates and saves the four settings sections, then synchronizes the dashboard profile name.
   const save = async () => {
     const nextErrors = validateSettings(settings);
     setErrors(nextErrors);
@@ -231,14 +230,14 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
       showNotice('Please fix the highlighted fields before saving.');
       return;
     }
-
     setSaving(true);
     try {
       const settingsToSave: SettingsData = {
+        ...settings,
         displayName: settings.displayName.trim(),
         jobTitle: settings.jobTitle.trim(),
         email: settings.email.trim(),
-        profilePreferences: { ...settings.profilePreferences },
+        profilePreferences: { timezone: settings.profilePreferences.timezone, language: 'English' },
         security: { ...settings.security },
         heartbeat: { ...settings.heartbeat },
         thresholds: { ...settings.thresholds },
@@ -246,7 +245,8 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
       await saveAdminSettings(settingsToSave);
       setSettings(settingsToSave);
       setSavedSettings(copySettings(settingsToSave));
-      showNotice('Settings saved.');
+      const profileError = await updateDisplayName(settingsToSave.displayName);
+      showNotice(profileError ? `Settings saved, but dashboard profile could not update: ${profileError}` : 'Settings saved.');
     } catch (error) {
       showNotice(error instanceof Error ? `Save failed: ${error.message}` : 'Could not save settings. Check your connection.');
     } finally {
@@ -254,13 +254,13 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     }
   };
 
-  // Discards unsaved edits by reloading the last saved database values.
+  // Discards edits by reloading the last saved values from the configured store.
   const cancel = async () => {
     if (!isDirty) return;
     setLoading(true);
     try {
       const loaded = await loadAdminSettings(defaults);
-      const clean = copySettings(loaded as SettingsData);
+      const clean = normalizeLoadedSettings(loaded as SettingsData);
       setSettings(clean);
       setSavedSettings(clean);
       setErrors({});
@@ -272,7 +272,7 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     }
   };
 
-  // Replaces the draft with defaults only after the admin confirms the reset.
+  // Loads defaults into the form after confirmation; Save changes persists them.
   const reset = () => {
     if (!window.confirm('Reset all four settings sections to their default values? Save changes to keep this reset.')) return;
     setSettings(copySettings(defaults));
@@ -280,36 +280,27 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     showNotice('Defaults loaded. Save changes to apply them.');
   };
 
-  // Renders a numeric input and keeps invalid values visible for validation.
+  // Renders a numeric input and leaves invalid values visible for validation.
   const numberField = (group: NumericGroup, key: keyof SettingsData[NumericGroup] & string, label: string, min: number, max: number) => (
-    <Field key={key} label={label} type="number" min={min} max={max}
-      value={settings[group][key] as number}
-      error={errors[`${group}.${key}`]}
-      onChange={(raw) => updateMap(group, key, raw.trim() === '' ? Number.NaN : Number(raw))} />
+    <Field key={key} label={label} type="number" min={min} max={max} value={settings[group][key] as number}
+      error={errors[`${group}.${key}`]} onChange={(raw) => updateMap(group, key, raw.trim() === '' ? Number.NaN : Number(raw))} />
   );
 
-  // Displays all boolean preferences in the selected section as switches.
+  // Displays boolean preferences as switches.
   const toggleFields = (group: 'security' | 'thresholds') => Object.entries(settings[group])
     .filter(([, value]) => typeof value === 'boolean')
     .map(([key, enabled]) => <div key={key} className="flex items-center justify-between gap-5 border-b border-navy-50 py-3 last:border-0">
-      <div>
-        <div className="text-sm font-semibold text-navy-800">{labels[key] ?? key}</div>
-        <div className="text-xs text-navy-400">{descriptions[key] ?? ''}</div>
-      </div>
+      <div><div className="text-sm font-semibold text-navy-800">{labels[key] ?? key}</div><div className="text-xs text-navy-400">{descriptions[key] ?? ''}</div></div>
       <Toggle enabled={enabled as boolean} onChange={() => updateMap(group, key, !enabled)} />
     </div>);
 
   return <Layout active="settings" onNavigate={onNavigate} title="Settings" subtitle="Edit administrator preferences and configuration.">
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <div className={`text-sm font-medium ${isDirty ? 'text-amber-700' : 'text-navy-400'}`} aria-live="polite">
-        {isDirty ? 'You have unsaved changes' : 'All changes saved'}
-      </div>
+      <div className={`text-sm font-medium ${isDirty ? 'text-amber-700' : 'text-navy-400'}`} aria-live="polite">{isDirty ? 'You have unsaved changes' : 'All changes saved'}</div>
       <div className="flex flex-wrap justify-end gap-3">
         <Button variant="outline" onClick={cancel} disabled={loading || saving || !isDirty}><X size={15} /> Cancel</Button>
         <Button variant="outline" onClick={reset} disabled={loading || saving}><RotateCcw size={15} /> Reset defaults</Button>
-        <Button onClick={save} disabled={loading || saving || !isDirty}>
-          {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save changes
-        </Button>
+        <Button onClick={save} disabled={loading || saving || !isDirty}>{saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save changes</Button>
       </div>
     </div>
     <div className="mb-6 flex items-start gap-3 rounded-xl border border-aisec-200 bg-aisec-50 px-4 py-3 text-sm text-aisec-800">
@@ -320,10 +311,7 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     {loading ? <div className="flex items-center gap-2 py-12 text-sm text-navy-500"><Loader2 className="animate-spin" size={18} /> Loading settings…</div> :
       <div className="flex flex-col gap-6 lg:flex-row">
         <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto lg:w-64 lg:flex-col">
-          {sections.map(([id, title]) => <button key={id} type="button" onClick={() => setActive(id)}
-            className={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium ${active === id ? 'bg-white text-aisec-700 shadow-card' : 'text-navy-500 hover:bg-white/60'}`}>
-            {title}
-          </button>)}
+          {sections.map(([id, title]) => <button key={id} type="button" onClick={() => setActive(id)} className={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium ${active === id ? 'bg-white text-aisec-700 shadow-card' : 'text-navy-500 hover:bg-white/60'}`}>{title}</button>)}
         </nav>
         <div className="min-w-0 flex-1 space-y-5">
           {active === 'profile' && <Card title="Administrator profile">
@@ -333,15 +321,16 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
               <Field label="Email address (profile contact)" value={settings.email} error={errors.email} onChange={(value) => updateTop('email', value)} />
               <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Time zone
                 <select value={settings.profilePreferences.timezone} onChange={(event) => updateMap('profilePreferences', 'timezone', event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm">
-                  {['(UTC+00:00) London', '(UTC+01:00) Berlin', '(UTC+05:30) Mumbai', '(UTC+08:00) Kuala Lumpur', '(UTC+10:00) Sydney'].map((value) => <option key={value}>{value}</option>)}
+                  {timezoneOptions.map((value) => <option key={value} value={value}>{value}</option>)}
                 </select>
                 {errors.timezone && <span className="text-xs font-normal text-red-600">{errors.timezone}</span>}
+                <span className="text-xs font-normal text-navy-400">Cambodia uses IANA zone Asia/Phnom_Penh (UTC+07:00).</span>
               </label>
               <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Console language
-                <select value={settings.profilePreferences.language} onChange={(event) => updateMap('profilePreferences', 'language', event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm">
-                  {['English (UK)', 'English (US)', 'Bahasa Malaysia', '日本語'].map((value) => <option key={value}>{value}</option>)}
+                <select value="English" disabled className="cursor-not-allowed rounded-lg border border-navy-200 bg-navy-50 px-3 py-2.5 text-sm text-navy-700" aria-label="Console language: English only">
+                  <option value="English">English</option>
                 </select>
-                {errors.language && <span className="text-xs font-normal text-red-600">{errors.language}</span>}
+                <span className="text-xs font-normal text-navy-400">English is the only available console language.</span>
               </label>
             </div>
           </Card>}

@@ -14,6 +14,7 @@ interface AuthContextValue {
   loading: boolean;
   signIn: (email: string, password: string) => Promise<AuthResult>;
   signUp: (email: string, password: string, displayName: string) => Promise<AuthResult>;
+  updateDisplayName: (displayName: string) => Promise<string | null>;
   signOut: () => Promise<void>;
 }
 
@@ -75,9 +76,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = async (usernameOrEmail: string, password: string): Promise<AuthResult> => {
     if (supabase) {
-      // Supabase Auth uses email addresses. In hosted setups, set VITE_ADMIN_EMAIL
-      // to the Auth user created in the Supabase dashboard. The local demo email
-      // remains the fallback for the optional Docker-based local stack.
       const email = usernameOrEmail === 'admin'
         ? configuredAdminEmail || seededAdminEmail
         : usernameOrEmail;
@@ -86,7 +84,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     const account = readLocalAccount();
-    // Demo credentials are available only when the real account service is not configured.
     const isDemoLogin = usernameOrEmail === 'admin' && password === 'ai_dec';
     if ((!account || account.email !== usernameOrEmail || account.password !== password) && !isDemoLogin) {
       return { error: 'The email or password is not correct.' };
@@ -111,6 +108,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error: null };
   };
 
+  // Updates the name shown in the shared dashboard profile and keeps it after sign-in.
+  const updateDisplayName = async (displayName: string): Promise<string | null> => {
+    if (supabase) {
+      const { data, error } = await supabase.auth.updateUser({ data: { display_name: displayName } });
+      if (error) return error.message;
+      if (data.user) setUser(data.user);
+      return null;
+    }
+
+    const currentUser = readLocalUser();
+    if (currentUser) {
+      const nextUser: AuthUser = {
+        ...currentUser,
+        user_metadata: { ...currentUser.user_metadata, display_name: displayName },
+      };
+      localStorage.setItem(localSessionKey, JSON.stringify(nextUser));
+      setUser(nextUser);
+    }
+    const account = readLocalAccount();
+    if (account) {
+      localStorage.setItem(localAccountKey, JSON.stringify({ ...account, displayName }));
+    }
+    return null;
+  };
+
   const signOut = async () => {
     if (supabase) {
       await supabase.auth.signOut();
@@ -120,7 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  return <AuthContext.Provider value={{ user, session, loading, signIn, signUp, signOut }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, session, loading, signIn, signUp, updateDisplayName, signOut }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {
