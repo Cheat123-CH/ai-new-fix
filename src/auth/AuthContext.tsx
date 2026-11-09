@@ -4,10 +4,7 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
 type AuthUser = Pick<User, 'email' | 'user_metadata'>;
 
-interface AuthResult {
-  error: string | null;
-}
-
+interface AuthResult { error: string | null }
 interface AuthContextValue {
   user: AuthUser | null;
   session: Session | null;
@@ -15,14 +12,10 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<AuthResult>;
   signUp: (email: string, password: string, displayName: string) => Promise<AuthResult>;
   updateDisplayName: (displayName: string) => Promise<string | null>;
+  changePassword: (password: string) => Promise<string | null>;
   signOut: () => Promise<void>;
 }
-
-interface LocalAccount {
-  email: string;
-  password: string;
-  displayName: string;
-}
+interface LocalAccount { email: string; password: string; displayName: string }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const localAccountKey = 'aisec-local-account';
@@ -30,11 +23,13 @@ const localSessionKey = 'aisec-local-session';
 const seededAdminEmail = 'admin@aisec.local';
 const configuredAdminEmail = import.meta.env.VITE_ADMIN_EMAIL?.trim();
 
+// Reads the optional local demo account from browser storage.
 function readLocalAccount(): LocalAccount | null {
   const stored = localStorage.getItem(localAccountKey);
   return stored ? JSON.parse(stored) as LocalAccount : null;
 }
 
+// Reads the current local demo session from browser storage.
 function readLocalUser(): AuthUser | null {
   const stored = localStorage.getItem(localSessionKey);
   return stored ? JSON.parse(stored) as AuthUser : null;
@@ -51,7 +46,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       return;
     }
-
     let mounted = true;
     supabase.auth.getSession().then(({ data }) => {
       if (mounted) {
@@ -60,35 +54,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     });
-
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (mounted) {
         setSession(nextSession);
         setUser(nextSession?.user ?? null);
       }
     });
-
     return () => {
       mounted = false;
       listener.subscription.unsubscribe();
     };
   }, []);
 
+  // Signs in using hosted Supabase Auth or the optional local demo account.
   const signIn = async (usernameOrEmail: string, password: string): Promise<AuthResult> => {
     if (supabase) {
-      const email = usernameOrEmail === 'admin'
-        ? configuredAdminEmail || seededAdminEmail
-        : usernameOrEmail;
+      const email = usernameOrEmail === 'admin' ? configuredAdminEmail || seededAdminEmail : usernameOrEmail;
       const result = await supabase.auth.signInWithPassword({ email, password });
       return { error: result.error?.message ?? null };
     }
-
     const account = readLocalAccount();
     const isDemoLogin = usernameOrEmail === 'admin' && password === 'ai_dec';
     if ((!account || account.email !== usernameOrEmail || account.password !== password) && !isDemoLogin) {
       return { error: 'The email or password is not correct.' };
     }
-
     const nextUser: AuthUser = {
       email: isDemoLogin ? 'admin' : account?.email ?? usernameOrEmail,
       user_metadata: { display_name: isDemoLogin ? 'Amelia Rahman' : account?.displayName ?? usernameOrEmail },
@@ -98,12 +87,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error: null };
   };
 
+  // Creates an account through Supabase or stores demo account details locally.
   const signUp = async (email: string, password: string, displayName: string): Promise<AuthResult> => {
     if (supabase) {
       const result = await supabase.auth.signUp({ email, password, options: { data: { display_name: displayName } } });
       return { error: result.error?.message ?? null };
     }
-
     localStorage.setItem(localAccountKey, JSON.stringify({ email, password, displayName } satisfies LocalAccount));
     return { error: null };
   };
@@ -116,33 +105,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (data.user) setUser(data.user);
       return null;
     }
-
     const currentUser = readLocalUser();
     if (currentUser) {
-      const nextUser: AuthUser = {
-        ...currentUser,
-        user_metadata: { ...currentUser.user_metadata, display_name: displayName },
-      };
+      const nextUser: AuthUser = { ...currentUser, user_metadata: { ...currentUser.user_metadata, display_name: displayName } };
       localStorage.setItem(localSessionKey, JSON.stringify(nextUser));
       setUser(nextUser);
     }
     const account = readLocalAccount();
-    if (account) {
-      localStorage.setItem(localAccountKey, JSON.stringify({ ...account, displayName }));
-    }
+    if (account) localStorage.setItem(localAccountKey, JSON.stringify({ ...account, displayName }));
     return null;
   };
 
-  const signOut = async () => {
+  // Changes the current user's password using Supabase or the local demo account.
+  const changePassword = async (password: string): Promise<string | null> => {
     if (supabase) {
-      await supabase.auth.signOut();
-    } else {
+      const { error } = await supabase.auth.updateUser({ password });
+      return error?.message ?? null;
+    }
+    const account = readLocalAccount();
+    if (!account) return 'Password changes require a configured account.';
+    localStorage.setItem(localAccountKey, JSON.stringify({ ...account, password }));
+    return null;
+  };
+
+  // Signs out of Supabase or clears the local demo session.
+  const signOut = async () => {
+    if (supabase) await supabase.auth.signOut();
+    else {
       localStorage.removeItem(localSessionKey);
       setUser(null);
     }
   };
 
-  return <AuthContext.Provider value={{ user, session, loading, signIn, signUp, updateDisplayName, signOut }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, session, loading, signIn, signUp, updateDisplayName, changePassword, signOut }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {
