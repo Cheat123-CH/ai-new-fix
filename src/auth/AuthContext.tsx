@@ -3,7 +3,6 @@ import type { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
 type AuthUser = Pick<User, 'email' | 'user_metadata'>;
-
 interface AuthResult { error: string | null }
 interface AuthContextValue {
   user: AuthUser | null;
@@ -12,11 +11,10 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<AuthResult>;
   signUp: (email: string, password: string, displayName: string) => Promise<AuthResult>;
   updateDisplayName: (displayName: string) => Promise<string | null>;
-  changePassword: (password: string) => Promise<string | null>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<string | null>;
   signOut: () => Promise<void>;
 }
 interface LocalAccount { email: string; password: string; displayName: string }
-
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const localAccountKey = 'aisec-local-account';
 const localSessionKey = 'aisec-local-session';
@@ -75,13 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const account = readLocalAccount();
     const isDemoLogin = usernameOrEmail === 'admin' && password === 'ai_dec';
-    if ((!account || account.email !== usernameOrEmail || account.password !== password) && !isDemoLogin) {
-      return { error: 'The email or password is not correct.' };
-    }
-    const nextUser: AuthUser = {
-      email: isDemoLogin ? 'admin' : account?.email ?? usernameOrEmail,
-      user_metadata: { display_name: isDemoLogin ? 'Amelia Rahman' : account?.displayName ?? usernameOrEmail },
-    };
+    if ((!account || account.email !== usernameOrEmail || account.password !== password) && !isDemoLogin) return { error: 'The email or password is not correct.' };
+    const nextUser: AuthUser = { email: isDemoLogin ? 'admin' : account?.email ?? usernameOrEmail, user_metadata: { display_name: isDemoLogin ? 'Amelia Rahman' : account?.displayName ?? usernameOrEmail } };
     localStorage.setItem(localSessionKey, JSON.stringify(nextUser));
     setUser(nextUser);
     return { error: null };
@@ -97,7 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error: null };
   };
 
-  // Updates the name shown in the shared dashboard profile and keeps it after sign-in.
+  // Updates the name displayed in the dashboard and persists it in the account profile.
   const updateDisplayName = async (displayName: string): Promise<string | null> => {
     if (supabase) {
       const { data, error } = await supabase.auth.updateUser({ data: { display_name: displayName } });
@@ -116,15 +109,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return null;
   };
 
-  // Changes the current user's password using Supabase or the local demo account.
-  const changePassword = async (password: string): Promise<string | null> => {
+  // Reauthenticates with the current password, then changes it through the auth provider.
+  const changePassword = async (currentPassword: string, newPassword: string): Promise<string | null> => {
     if (supabase) {
-      const { error } = await supabase.auth.updateUser({ password });
+      const currentEmail = user?.email;
+      if (!currentEmail) return 'No signed-in email is available for password verification.';
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email: currentEmail, password: currentPassword });
+      if (signInError) return 'Current password is incorrect.';
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
       return error?.message ?? null;
     }
     const account = readLocalAccount();
     if (!account) return 'Password changes require a configured account.';
-    localStorage.setItem(localAccountKey, JSON.stringify({ ...account, password }));
+    if (account.password !== currentPassword) return 'Current password is incorrect.';
+    localStorage.setItem(localAccountKey, JSON.stringify({ ...account, password: newPassword }));
     return null;
   };
 

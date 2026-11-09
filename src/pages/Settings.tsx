@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Info, Loader2, RotateCcw, Save, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle2, Database, Info, Loader2, RotateCcw, Save, Server, ShieldCheck, X } from 'lucide-react';
 import Layout from '@/components/layout/Layout';
 import type { PageKey } from '@/components/layout/Sidebar';
 import Button from '@/components/ui/Button';
@@ -44,14 +44,14 @@ const labels: Record<string, string> = {
   aggressivePrivilegedAccountHeuristics: 'Aggressive heuristics for privileged accounts',
 };
 const descriptions: Record<string, string> = {
-  mfa: 'Require a second factor for administrator sign-in. Manage actual MFA enrollment in Security & privacy.',
-  realTimeMonitoring: 'Stream detections into the incident queue as they arrive.', automaticInvestigation: 'Auto-enrich new critical alerts with related events.',
-  criticalEmailNotifications: 'Notify the on-call security mailbox immediately.', destructiveActionConfirmation: 'Confirm before quarantine or isolation actions.',
-  tamperProtection: 'Prevent local users from stopping or removing the agent service.', readOnlyAnalystMode: 'Restrict response actions to view-only for analysts.',
-  suppressDuplicates: 'Correlate repeated detections on the same host into one alert.', aggressivePrivilegedAccountHeuristics: 'Lower thresholds for privileged accounts.',
+  mfa: 'MFA enrollment is managed in Security & privacy below.', realTimeMonitoring: 'Stream detections into the incident queue as they arrive.',
+  automaticInvestigation: 'Auto-enrich new critical alerts with related events.', criticalEmailNotifications: 'Notify the on-call security mailbox immediately.',
+  destructiveActionConfirmation: 'Confirm before quarantine or isolation actions.', tamperProtection: 'Prevent local users from stopping or removing the agent service.',
+  readOnlyAnalystMode: 'Restrict response actions to view-only for analysts.', suppressDuplicates: 'Correlate repeated detections on the same host into one alert.',
+  aggressivePrivilegedAccountHeuristics: 'Lower thresholds for privileged accounts.',
 };
 
-// Copies settings without sharing nested objects with the draft.
+// Makes a separate copy so draft edits cannot change the saved snapshot.
 function copySettings(settings: SettingsData): SettingsData { return JSON.parse(JSON.stringify(settings)) as SettingsData; }
 
 // Migrates older settings values to Cambodia time and English-only language.
@@ -62,7 +62,7 @@ function normalizeLoadedSettings(settings: SettingsData): SettingsData {
   return normalized;
 }
 
-// Shows a labeled input with its optional validation error.
+// Displays an input and any validation message for its field.
 function Field({ label, value, onChange, type = 'text', min, max, error }: { label: string; value: string | number; onChange: (value: string) => void; type?: string; min?: number; max?: number; error?: string }) {
   return <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">{label}
     <input type={type} value={Number.isNaN(value) ? '' : value} min={min} max={max} onChange={(event) => onChange(event.target.value)} aria-invalid={Boolean(error)} className={`w-full rounded-lg border bg-white px-3 py-2.5 text-sm text-navy-800 focus:outline-none focus:ring-2 ${error ? 'border-red-400 focus:border-red-400 focus:ring-red-100' : 'border-navy-200 focus:border-aisec-400 focus:ring-aisec-100'}`} />
@@ -108,18 +108,19 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [factorId, setFactorId] = useState('');
-  const [factorStatus, setFactorStatus] = useState('Loading MFA status…');
+  const [factorStatus, setFactorStatus] = useState('Checking authenticator status…');
   const [mfaSetup, setMfaSetup] = useState<{ id: string; qrCode: string; secret: string } | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaBusy, setMfaBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDirty = useMemo(() => JSON.stringify(settings) !== JSON.stringify(savedSettings), [settings, savedSettings]);
 
-  // Loads saved settings and current Supabase MFA enrollment status.
+  // Loads saved settings and the signed-in user's MFA enrollment status.
   useEffect(() => {
     let mounted = true;
     loadAdminSettings(defaults).then((loaded) => {
@@ -137,7 +138,7 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
           setFactorId(verified?.id ?? '');
           setFactorStatus(verified ? 'Authenticator MFA is enabled.' : 'Authenticator MFA is not enabled.');
         }
-      });
+      }).catch(() => { if (mounted) setFactorStatus('Could not read MFA status.'); });
     } else setFactorStatus('MFA enrollment requires a hosted Supabase project.');
     return () => { mounted = false; if (timer.current) clearTimeout(timer.current); };
   }, []);
@@ -154,7 +155,7 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     setErrors((current) => ({ ...current, [`${group}.${key}`]: '' }));
   };
 
-  // Validates and saves the settings document, including the restored retention values.
+  // Validates and saves the settings document, including system retention values.
   const save = async () => {
     const nextErrors = validateSettings(settings); setErrors(nextErrors);
     if (Object.keys(nextErrors).length) { showNotice('Please fix the highlighted fields before saving.'); return; }
@@ -184,19 +185,20 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     setSettings(copySettings(defaults)); setErrors({}); showNotice('Defaults loaded. Save changes to apply them.');
   };
 
-  // Changes a password for the signed-in administrator after basic validation.
+  // Checks the current password and changes it through the account provider.
   const savePassword = async () => {
+    if (!currentPassword) { showNotice('Enter your current password.'); return; }
     if (newPassword.length < 8) { showNotice('New password must be at least 8 characters.'); return; }
     if (newPassword !== confirmPassword) { showNotice('The password confirmation does not match.'); return; }
     setPasswordBusy(true);
     try {
-      const error = await changePassword(newPassword);
+      const error = await changePassword(currentPassword, newPassword);
       if (error) showNotice(`Password update failed: ${error}`);
-      else { setNewPassword(''); setConfirmPassword(''); showNotice('Password updated successfully.'); }
+      else { setCurrentPassword(''); setNewPassword(''); setConfirmPassword(''); showNotice('Password updated successfully.'); }
     } finally { setPasswordBusy(false); }
   };
 
-  // Starts Supabase authenticator enrollment and displays its QR code and secret.
+  // Starts authenticator enrollment and displays a QR code for scanning.
   const startMfa = async () => {
     if (!supabase) { showNotice('MFA requires a configured Supabase project.'); return; }
     setMfaBusy(true);
@@ -209,7 +211,7 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     finally { setMfaBusy(false); }
   };
 
-  // Verifies the authenticator code before marking MFA as active.
+  // Verifies the authenticator code before MFA is marked as enabled.
   const verifyMfa = async () => {
     if (!supabase || !mfaSetup) return;
     setMfaBusy(true);
@@ -223,7 +225,7 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     finally { setMfaBusy(false); }
   };
 
-  // Removes the currently verified authenticator factor after confirmation.
+  // Turns off the currently verified authenticator after confirmation.
   const disableMfa = async () => {
     if (!supabase || !factorId || !window.confirm('Turn off authenticator MFA for this account?')) return;
     setMfaBusy(true);
@@ -240,10 +242,13 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     <Field key={key} label={label} type="number" min={min} max={max} value={settings[group][key]} error={errors[`${group}.${key}`]} onChange={(raw) => updateMap(group, key, raw.trim() === '' ? Number.NaN : Number(raw))} />
   );
 
-  // Renders all boolean preference switches in the selected section.
+  // Renders boolean preference switches in the selected section.
   const toggleFields = (group: 'security' | 'thresholds') => Object.entries(settings[group]).filter(([, value]) => typeof value === 'boolean').map(([key, enabled]) => (
     <div key={key} className="flex items-center justify-between gap-5 border-b border-navy-50 py-3 last:border-0"><div><div className="text-sm font-semibold text-navy-800">{labels[key] ?? key}</div><div className="text-xs text-navy-400">{descriptions[key] ?? ''}</div></div><Toggle enabled={enabled as boolean} onChange={() => updateMap(group, key, !enabled)} /></div>
   ));
+
+  // Formats a configuration timestamp in the visitor's local time zone.
+  const currentSyncTime = new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   return <Layout active="settings" onNavigate={onNavigate} title="Settings" subtitle="Edit administrator preferences and configuration.">
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -255,26 +260,48 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     {loading ? <div className="flex items-center gap-2 py-12 text-sm text-navy-500"><Loader2 className="animate-spin" size={18} /> Loading settings…</div> : <div className="flex flex-col gap-6 lg:flex-row">
       <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto lg:w-64 lg:flex-col">{sections.map(([id, title]) => <button key={id} type="button" onClick={() => setActive(id)} className={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium ${active === id ? 'bg-white text-aisec-700 shadow-card' : 'text-navy-500 hover:bg-white/60'}`}>{title}</button>)}</nav>
       <div className="min-w-0 flex-1 space-y-5">
-        {active === 'profile' && <Card title="Administrator profile"><div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Display name" value={settings.displayName} error={errors.displayName} onChange={(value) => updateTop('displayName', value)} /><Field label="Job title" value={settings.jobTitle} error={errors.jobTitle} onChange={(value) => updateTop('jobTitle', value)} /><Field label="Email address (profile contact)" value={settings.email} error={errors.email} onChange={(value) => updateTop('email', value)} />
+        {active === 'profile' && <Card title="Administrator profile"><div className="grid gap-4 sm:grid-cols-2"><Field label="Display name" value={settings.displayName} error={errors.displayName} onChange={(value) => updateTop('displayName', value)} /><Field label="Job title" value={settings.jobTitle} error={errors.jobTitle} onChange={(value) => updateTop('jobTitle', value)} /><Field label="Email address (profile contact)" value={settings.email} error={errors.email} onChange={(value) => updateTop('email', value)} />
           <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Time zone<select value={settings.profilePreferences.timezone} onChange={(event) => updateMap('profilePreferences', 'timezone', event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm">{timezoneOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select><span className="text-xs font-normal text-navy-400">Cambodia uses IANA zone Asia/Phnom_Penh (UTC+07:00).</span></label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Console language<select value="English" disabled className="cursor-not-allowed rounded-lg border border-navy-200 bg-navy-50 px-3 py-2.5 text-sm text-navy-700"><option value="English">English</option></select><span className="text-xs font-normal text-navy-400">English is the only available language.</span></label>
-        </div></Card>}
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Console language<select value="English" disabled className="cursor-not-allowed rounded-lg border border-navy-200 bg-navy-50 px-3 py-2.5 text-sm text-navy-700"><option value="English">English</option></select><span className="text-xs font-normal text-navy-400">English is the only available language.</span></label></div></Card>}
         {active === 'security' && <Card title="Security preferences">{toggleFields('security')}</Card>}
         {active === 'heartbeat' && <Card title="Heartbeat & timeouts"><div className="grid gap-4 sm:grid-cols-2">{numberField('heartbeat', 'agentIntervalSeconds', 'Agent heartbeat interval (seconds)', 10, 300)}{numberField('heartbeat', 'offlineThresholdSeconds', 'Offline threshold (seconds)', 30, 600)}{numberField('heartbeat', 'sessionTimeoutMinutes', 'Console session timeout (minutes)', 5, 480)}{numberField('heartbeat', 'commandTimeoutSeconds', 'Command timeout (seconds)', 10, 600)}</div></Card>}
         {active === 'thresholds' && <Card title="Alert thresholds"><div className="grid gap-4 sm:grid-cols-2">{numberField('thresholds', 'failedLogons', 'Failed logon attempts', 1, 100)}{numberField('thresholds', 'fileModificationsPerMinute', 'File modifications per minute', 10, 10000)}{numberField('thresholds', 'outboundConnectionsPerMinute', 'Outbound connections per minute', 10, 5000)}{numberField('thresholds', 'criticalEscalationMinutes', 'Critical escalation timer (minutes)', 1, 1440)}{numberField('thresholds', 'minimumConfidencePercent', 'Minimum confidence (%)', 1, 100)}{numberField('thresholds', 'alertRetentionDays', 'Alert retention (days)', 30, 3650)}</div><div className="pt-3">{toggleFields('thresholds')}</div></Card>}
         {active === 'privacy' && <div className="space-y-5">
-          <Card title="Administrator password"><p className="text-sm text-navy-500">Signed in as {user?.email ?? 'Administrator'}. Set a new password for this account.</p><div className="grid gap-4 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">New password<input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm" /></label><label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Confirm new password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm" /></label></div><div><Button onClick={savePassword} disabled={passwordBusy || !newPassword || !confirmPassword}>{passwordBusy ? <Loader2 size={15} className="animate-spin" /> : null} Update password</Button></div></Card>
+          <Card title="Administrator password"><p className="text-sm text-navy-500">Signed in as {user?.email ?? 'Administrator'}. Verify your current password before choosing a new one.</p><div className="grid gap-4 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Current password<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm" /></label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">New password<input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm" /></label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Confirm new password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm" /></label>
+          </div><p className="text-xs text-navy-400">Use at least 8 characters. Your password is never written to the settings database.</p><Button onClick={savePassword} disabled={passwordBusy || !currentPassword || !newPassword || !confirmPassword}>{passwordBusy ? <Loader2 size={15} className="animate-spin" /> : null} Update password</Button></Card>
           <Card title="Multi-factor authentication"><div className="flex items-center gap-2 text-sm text-navy-700"><ShieldCheck size={18} className={factorId ? 'text-green-600' : 'text-navy-400'} />{factorStatus}</div>
             {mfaSetup ? <div className="space-y-3 rounded-lg bg-navy-50 p-4"><p className="text-sm text-navy-700">Scan this QR code using an authenticator app, then enter the 6-digit code.</p><img src={mfaSetup.qrCode} alt="Authenticator enrollment QR code" className="h-44 w-44 rounded bg-white p-2" /><p className="break-all text-xs text-navy-600">Manual setup key: <strong>{mfaSetup.secret}</strong></p><label className="flex max-w-xs flex-col gap-1.5 text-sm font-medium text-navy-700">Authenticator code<input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={mfaCode} onChange={(event) => setMfaCode(event.target.value.replace(/\D/g, ''))} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5" /></label><Button onClick={verifyMfa} disabled={mfaBusy || mfaCode.length !== 6}>{mfaBusy ? <Loader2 size={15} className="animate-spin" /> : null} Verify and enable MFA</Button></div>
               : factorId ? <Button variant="outline" onClick={disableMfa} disabled={mfaBusy}>{mfaBusy ? <Loader2 size={15} className="animate-spin" /> : null} Disable MFA</Button>
                 : <Button onClick={startMfa} disabled={mfaBusy || !supabase}>{mfaBusy ? <Loader2 size={15} className="animate-spin" /> : null} Set up authenticator MFA</Button>}
-            <p className="text-xs text-navy-400">MFA is protected by Supabase Auth. The saved preference toggle alone does not enforce MFA.</p>
+            <p className="text-xs text-navy-400">Authenticator MFA is managed by Supabase Auth. The security preference toggle does not itself enforce MFA.</p>
           </Card>
         </div>}
-        {active === 'system' && <Card title="System information & retention"><div className="grid gap-4 sm:grid-cols-2"><Field label="Audit log retention (days)" type="number" min={30} max={3650} value={settings.auditRetentionDays} error={errors.auditRetentionDays} onChange={(raw) => setSettings((current) => ({ ...current, auditRetentionDays: raw.trim() ? Number(raw) : Number.NaN }))} /><Field label="Telemetry retention (days)" type="number" min={7} max={3650} value={settings.telemetryRetentionDays} error={errors.telemetryRetentionDays} onChange={(raw) => setSettings((current) => ({ ...current, telemetryRetentionDays: raw.trim() ? Number(raw) : Number.NaN }))} /></div><p className="text-xs text-navy-400">System health and product information remain demonstration data until connected to real services. Retention values are stored as configuration; they do not automatically delete records in this prototype.</p></Card>}
+        {active === 'system' && <div className="space-y-5">
+          <Card title="System Information"><div className="grid gap-4 sm:grid-cols-2">
+            <SystemInfoItem icon={<Server size={17} />} label="Product" value="AI-SEC Endpoint Protection" />
+            <SystemInfoItem icon={<Server size={17} />} label="Management server version" value="v1.0.0 (build 2026.10.14)" />
+            <SystemInfoItem icon={<Server size={17} />} label="Agent version (latest)" value="v1.0.0" />
+            <SystemInfoItem icon={<Server size={17} />} label="Console deployment" value="On-premises, SME SOC" />
+            <SystemInfoItem icon={<Database size={17} />} label="Database" value="PostgreSQL 16 · telemetry + audit" />
+            <SystemInfoItem icon={<Database size={17} />} label="Telemetry ingest rate" value="~1,240 events / min (sample)" />
+            <SystemInfoItem icon={<ShieldCheck size={17} />} label="Licence status" value="Evaluation — Capstone 2 prototype" />
+            <SystemInfoItem icon={<Info size={17} />} label="Last configuration sync" value={currentSyncTime} />
+          </div><p className="text-xs text-navy-400">System health, build details, and ingest rate are prototype information until connected to live services.</p></Card>
+          <Card title="Data & Retention"><div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Audit log retention (days)" type="number" min={30} max={3650} value={settings.auditRetentionDays} error={errors.auditRetentionDays} onChange={(raw) => setSettings((current) => ({ ...current, auditRetentionDays: raw.trim() ? Number(raw) : Number.NaN }))} />
+            <Field label="Telemetry retention (days)" type="number" min={7} max={3650} value={settings.telemetryRetentionDays} error={errors.telemetryRetentionDays} onChange={(raw) => setSettings((current) => ({ ...current, telemetryRetentionDays: raw.trim() ? Number(raw) : Number.NaN }))} />
+          </div><p className="text-xs text-navy-400">Audit and telemetry retention values are saved as configuration; automatic archival or deletion is not connected in this prototype.</p></Card>
+        </div>}
       </div>
     </div>}
     {notice === 'Settings saved.' && <div className="sr-only"><CheckCircle2 /> Settings saved</div>}
   </Layout>;
+}
+
+// Displays a read-only system detail with its icon and label.
+function SystemInfoItem({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+  return <div className="flex min-w-0 items-start gap-3 rounded-lg border border-navy-100 bg-navy-50/60 p-4"><span className="mt-0.5 text-aisec-600">{icon}</span><div className="min-w-0"><div className="text-[11px] font-semibold uppercase tracking-wide text-navy-400">{label}</div><div className="mt-1 break-words text-sm font-semibold text-navy-800">{value}</div></div></div>;
 }
