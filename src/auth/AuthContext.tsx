@@ -27,6 +27,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const localAccountKey = 'aisec-local-account';
 const localSessionKey = 'aisec-local-session';
 const seededAdminEmail = 'admin@aisec.local';
+const configuredAdminEmail = import.meta.env.VITE_ADMIN_EMAIL?.trim();
 
 function readLocalAccount(): LocalAccount | null {
   const stored = localStorage.getItem(localAccountKey);
@@ -74,9 +75,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = async (usernameOrEmail: string, password: string): Promise<AuthResult> => {
     if (supabase) {
-      // Supabase Auth requires an email. Map the documented local demo username
-      // to the seeded local account; other values are treated as email addresses.
-      const email = usernameOrEmail === 'admin' ? seededAdminEmail : usernameOrEmail;
+      // Supabase Auth uses email addresses. In hosted setups, set VITE_ADMIN_EMAIL
+      // to the Auth user created in the Supabase dashboard. The local demo email
+      // remains the fallback for the optional Docker-based local stack.
+      const email = usernameOrEmail === 'admin'
+        ? configuredAdminEmail || seededAdminEmail
+        : usernameOrEmail;
       const result = await supabase.auth.signInWithPassword({ email, password });
       return { error: result.error?.message ?? null };
     }
@@ -88,7 +92,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: 'The email or password is not correct.' };
     }
 
-    const nextUser: AuthUser = { email: isDemoLogin ? 'admin' : account?.email ?? usernameOrEmail, user_metadata: { display_name: isDemoLogin ? 'Amelia Rahman' : account?.displayName ?? usernameOrEmail } };
+    const nextUser: AuthUser = {
+      email: isDemoLogin ? 'admin' : account?.email ?? usernameOrEmail,
+      user_metadata: { display_name: isDemoLogin ? 'Amelia Rahman' : account?.displayName ?? usernameOrEmail },
+    };
     localStorage.setItem(localSessionKey, JSON.stringify(nextUser));
     setUser(nextUser);
     return { error: null };
