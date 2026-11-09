@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Info, Loader2, RotateCcw, Save } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Info, Loader2, RotateCcw, Save, X } from 'lucide-react';
 import Layout from '@/components/layout/Layout';
 import type { PageKey } from '@/components/layout/Sidebar';
 import Button from '@/components/ui/Button';
@@ -11,13 +11,35 @@ interface SettingsData {
   jobTitle: string;
   email: string;
   profilePreferences: { timezone: string; language: string };
-  security: Record<string, boolean>;
-  heartbeat: Record<string, number>;
-  thresholds: Record<string, number | boolean>;
-  agent: Record<string, string | number | boolean>;
-  auditRetentionDays: number;
-  telemetryRetentionDays: number;
+  security: {
+    mfa: boolean;
+    realTimeMonitoring: boolean;
+    automaticInvestigation: boolean;
+    criticalEmailNotifications: boolean;
+    destructiveActionConfirmation: boolean;
+    tamperProtection: boolean;
+    readOnlyAnalystMode: boolean;
+  };
+  heartbeat: {
+    agentIntervalSeconds: number;
+    offlineThresholdSeconds: number;
+    sessionTimeoutMinutes: number;
+    commandTimeoutSeconds: number;
+  };
+  thresholds: {
+    failedLogons: number;
+    fileModificationsPerMinute: number;
+    outboundConnectionsPerMinute: number;
+    criticalEscalationMinutes: number;
+    minimumConfidencePercent: number;
+    alertRetentionDays: number;
+    suppressDuplicates: boolean;
+    aggressivePrivilegedAccountHeuristics: boolean;
+  };
 }
+
+type FieldErrors = Record<string, string>;
+type NumericGroup = 'heartbeat' | 'thresholds';
 
 const defaults: SettingsData = {
   displayName: 'Amelia Rahman',
@@ -25,35 +47,42 @@ const defaults: SettingsData = {
   email: 'amelia.rahman@aisec.institute.internal',
   profilePreferences: { timezone: '(UTC+08:00) Kuala Lumpur', language: 'English (UK)' },
   security: {
-    mfa: true, realTimeMonitoring: true, automaticInvestigation: true,
-    criticalEmailNotifications: true, destructiveActionConfirmation: true,
-    tamperProtection: true, readOnlyAnalystMode: false,
+    mfa: true,
+    realTimeMonitoring: true,
+    automaticInvestigation: true,
+    criticalEmailNotifications: true,
+    destructiveActionConfirmation: true,
+    tamperProtection: true,
+    readOnlyAnalystMode: false,
   },
-  heartbeat: { agentIntervalSeconds: 30, offlineThresholdSeconds: 90, sessionTimeoutMinutes: 30, commandTimeoutSeconds: 120 },
+  heartbeat: {
+    agentIntervalSeconds: 30,
+    offlineThresholdSeconds: 90,
+    sessionTimeoutMinutes: 30,
+    commandTimeoutSeconds: 120,
+  },
   thresholds: {
-    failedLogons: 5, fileModificationsPerMinute: 120, outboundConnectionsPerMinute: 250,
-    criticalEscalationMinutes: 10, minimumConfidencePercent: 85, alertRetentionDays: 180,
-    suppressDuplicates: true, aggressivePrivilegedAccountHeuristics: true,
+    failedLogons: 5,
+    fileModificationsPerMinute: 120,
+    outboundConnectionsPerMinute: 250,
+    criticalEscalationMinutes: 10,
+    minimumConfidencePercent: 85,
+    alertRetentionDays: 180,
+    suppressDuplicates: true,
+    aggressivePrivilegedAccountHeuristics: true,
   },
-  agent: {
-    channel: 'Stable',
-    automaticUpdate: 'Enabled (maintenance window 02:00–04:00)',
-    telemetryProfile: 'Balanced (process, file, network, script, logon)',
-    localBufferMb: 512, processCreationEvents: true, scriptBlockLogging: true,
-    networkConnectionMetadata: true, removableMediaMonitoring: true,
-  },
-  auditRetentionDays: 365,
-  telemetryRetentionDays: 90,
 };
 
 const labels: Record<string, string> = {
-  mfa: 'Require multi-factor authentication', realTimeMonitoring: 'Real-time monitoring',
-  automaticInvestigation: 'Automatic threat investigation', criticalEmailNotifications: 'Email notifications for critical alerts',
-  destructiveActionConfirmation: 'Require confirmation for destructive actions', tamperProtection: 'Tamper protection',
-  readOnlyAnalystMode: 'Read-only analyst mode', suppressDuplicates: 'Suppress duplicate detections',
+  mfa: 'Require multi-factor authentication',
+  realTimeMonitoring: 'Real-time monitoring',
+  automaticInvestigation: 'Automatic threat investigation',
+  criticalEmailNotifications: 'Email notifications for critical alerts',
+  destructiveActionConfirmation: 'Require confirmation for destructive actions',
+  tamperProtection: 'Tamper protection',
+  readOnlyAnalystMode: 'Read-only analyst mode',
+  suppressDuplicates: 'Suppress duplicate detections',
   aggressivePrivilegedAccountHeuristics: 'Aggressive heuristics for privileged accounts',
-  processCreationEvents: 'Process creation events', scriptBlockLogging: 'Script block logging',
-  networkConnectionMetadata: 'Network connection metadata', removableMediaMonitoring: 'Removable media monitoring',
 };
 
 const descriptions: Record<string, string> = {
@@ -66,29 +95,42 @@ const descriptions: Record<string, string> = {
   readOnlyAnalystMode: 'Restrict response actions to view-only for analysts.',
   suppressDuplicates: 'Correlate repeated detections on the same host into one alert.',
   aggressivePrivilegedAccountHeuristics: 'Lower thresholds for privileged accounts.',
-  processCreationEvents: 'Capture command lines for new processes.',
-  scriptBlockLogging: 'Capture PowerShell and WMI script content.',
-  networkConnectionMetadata: 'Record destination, port, and owning process.',
-  removableMediaMonitoring: 'Log USB storage mount and file copy activity.',
 };
 
 const sections = [
-  ['profile', 'Administrator profile'], ['security', 'Security preferences'],
-  ['heartbeat', 'Heartbeat & timeouts'], ['thresholds', 'Alert thresholds'],
-  ['agent', 'Agent configuration'], ['system', 'System information & retention'],
+  ['profile', 'Administrator profile'],
+  ['security', 'Security preferences'],
+  ['heartbeat', 'Heartbeat & timeouts'],
+  ['thresholds', 'Alert thresholds'],
 ] as const;
 
-function Field({ label, value, onChange, type = 'text', min, max }: {
-  label: string; value: string | number; onChange: (value: string) => void;
-  type?: string; min?: number; max?: number;
+type SectionId = (typeof sections)[number][0];
+
+// Makes a separate copy so draft edits cannot change the saved snapshot.
+function copySettings(settings: SettingsData): SettingsData {
+  return JSON.parse(JSON.stringify(settings)) as SettingsData;
+}
+
+// Displays a labeled input and any validation message for that field.
+function Field({ label, value, onChange, type = 'text', min, max, error }: {
+  label: string;
+  value: string | number;
+  onChange: (value: string) => void;
+  type?: string;
+  min?: number;
+  max?: number;
+  error?: string;
 }) {
   return <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">
     {label}
-    <input type={type} value={value} min={min} max={max} onChange={(event) => onChange(event.target.value)}
-      className="w-full rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm text-navy-800 focus:border-aisec-400 focus:outline-none focus:ring-2 focus:ring-aisec-100" />
+    <input type={type} value={Number.isNaN(value) ? '' : value} min={min} max={max}
+      onChange={(event) => onChange(event.target.value)} aria-invalid={Boolean(error)}
+      className={`w-full rounded-lg border bg-white px-3 py-2.5 text-sm text-navy-800 focus:outline-none focus:ring-2 ${error ? 'border-red-400 focus:border-red-400 focus:ring-red-100' : 'border-navy-200 focus:border-aisec-400 focus:ring-aisec-100'}`} />
+    {error && <span className="text-xs font-normal text-red-600">{error}</span>}
   </label>;
 }
 
+// Wraps each settings group in the existing card style.
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="rounded-xl border border-navy-200 bg-white shadow-card">
     <h2 className="border-b border-navy-100 px-6 py-4 text-sm font-semibold text-navy-900">{title}</h2>
@@ -96,108 +138,233 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   </section>;
 }
 
+// Checks required profile text, email format, and the supported numeric ranges.
+function validateSettings(settings: SettingsData): FieldErrors {
+  const errors: FieldErrors = {};
+  if (!settings.displayName.trim()) errors.displayName = 'Enter a display name.';
+  if (!settings.jobTitle.trim()) errors.jobTitle = 'Enter a job title.';
+  if (!settings.email.trim()) errors.email = 'Enter an email address.';
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email.trim())) errors.email = 'Enter a valid email address.';
+  if (!settings.profilePreferences.timezone) errors.timezone = 'Choose a time zone.';
+  if (!settings.profilePreferences.language) errors.language = 'Choose a language.';
+
+  const ranges: { group: NumericGroup; key: string; label: string; min: number; max: number }[] = [
+    { group: 'heartbeat', key: 'agentIntervalSeconds', label: 'Agent heartbeat interval', min: 10, max: 300 },
+    { group: 'heartbeat', key: 'offlineThresholdSeconds', label: 'Offline threshold', min: 30, max: 600 },
+    { group: 'heartbeat', key: 'sessionTimeoutMinutes', label: 'Console session timeout', min: 5, max: 480 },
+    { group: 'heartbeat', key: 'commandTimeoutSeconds', label: 'Command timeout', min: 10, max: 600 },
+    { group: 'thresholds', key: 'failedLogons', label: 'Failed logon attempts', min: 1, max: 100 },
+    { group: 'thresholds', key: 'fileModificationsPerMinute', label: 'File modifications per minute', min: 10, max: 10000 },
+    { group: 'thresholds', key: 'outboundConnectionsPerMinute', label: 'Outbound connections per minute', min: 10, max: 5000 },
+    { group: 'thresholds', key: 'criticalEscalationMinutes', label: 'Critical escalation timer', min: 1, max: 1440 },
+    { group: 'thresholds', key: 'minimumConfidencePercent', label: 'Minimum confidence', min: 1, max: 100 },
+    { group: 'thresholds', key: 'alertRetentionDays', label: 'Alert retention', min: 30, max: 3650 },
+  ];
+
+  for (const range of ranges) {
+    const value = settings[range.group][range.key as keyof SettingsData[NumericGroup]];
+    if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+      errors[`${range.group}.${range.key}`] = `${range.label} must be a whole number.`;
+    } else if (value < range.min || value > range.max) {
+      errors[`${range.group}.${range.key}`] = `Enter a value from ${range.min} to ${range.max}.`;
+    }
+  }
+  return errors;
+}
+
 export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) => void }) {
-  const [settings, setSettings] = useState<SettingsData>(defaults);
-  const [active, setActive] = useState<(typeof sections)[number][0]>('profile');
+  const [settings, setSettings] = useState<SettingsData>(() => copySettings(defaults));
+  const [savedSettings, setSavedSettings] = useState<SettingsData>(() => copySettings(defaults));
+  const [active, setActive] = useState<SectionId>('profile');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const isDirty = useMemo(() => JSON.stringify(settings) !== JSON.stringify(savedSettings), [settings, savedSettings]);
+
+  // Loads saved settings on page open so values survive refresh and sign-in changes.
   useEffect(() => {
     let mounted = true;
     loadAdminSettings(defaults)
-      .then((loaded) => { if (mounted) setSettings(loaded); })
-      .catch((error: unknown) => { if (mounted) setNotice(error instanceof Error ? error.message : 'Could not load settings.'); })
+      .then((loaded) => {
+        if (!mounted) return;
+        const clean = copySettings(loaded as SettingsData);
+        setSettings(clean);
+        setSavedSettings(clean);
+      })
+      .catch((error: unknown) => {
+        if (mounted) setNotice(error instanceof Error ? `Could not load settings: ${error.message}` : 'Could not load settings.');
+      })
       .finally(() => { if (mounted) setLoading(false); });
-    return () => { mounted = false; if (timer.current) clearTimeout(timer.current); };
+    return () => {
+      mounted = false;
+      if (timer.current) clearTimeout(timer.current);
+    };
   }, []);
 
-  const updateTop = (key: 'displayName' | 'jobTitle' | 'email', value: string) => setSettings((current) => ({ ...current, [key]: value }));
-  const updateMap = (group: 'profilePreferences' | 'security' | 'heartbeat' | 'thresholds' | 'agent', key: string, value: string | number | boolean) =>
-    setSettings((current) => ({ ...current, [group]: { ...current[group], [key]: value } }));
-
+  // Shows a short status message after loading, saving, or resetting.
   const showNotice = (message: string) => {
     setNotice(message);
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setNotice(''), 3500);
+    timer.current = setTimeout(() => setNotice(''), 4000);
   };
 
+  // Updates a top-level profile field and clears that field's old error.
+  const updateTop = (key: 'displayName' | 'jobTitle' | 'email', value: string) => {
+    setSettings((current) => ({ ...current, [key]: value }));
+    setErrors((current) => ({ ...current, [key]: '' }));
+  };
+
+  // Updates one setting in a nested section and clears its old error.
+  const updateMap = (group: 'profilePreferences' | 'security' | 'heartbeat' | 'thresholds', key: string, value: string | number | boolean) => {
+    setSettings((current) => ({ ...current, [group]: { ...current[group], [key]: value } }));
+    setErrors((current) => ({ ...current, [`${group}.${key}`]: '' }));
+  };
+
+  // Validates all sections and saves only those four sections to Supabase or demo storage.
   const save = async () => {
+    const nextErrors = validateSettings(settings);
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length) {
+      showNotice('Please fix the highlighted fields before saving.');
+      return;
+    }
+
     setSaving(true);
     try {
-      await saveAdminSettings(settings);
-      showNotice('Settings saved successfully.');
+      const settingsToSave: SettingsData = {
+        displayName: settings.displayName.trim(),
+        jobTitle: settings.jobTitle.trim(),
+        email: settings.email.trim(),
+        profilePreferences: { ...settings.profilePreferences },
+        security: { ...settings.security },
+        heartbeat: { ...settings.heartbeat },
+        thresholds: { ...settings.thresholds },
+      };
+      await saveAdminSettings(settingsToSave);
+      setSettings(settingsToSave);
+      setSavedSettings(copySettings(settingsToSave));
+      showNotice('Settings saved.');
     } catch (error) {
-      showNotice(error instanceof Error ? `Save failed: ${error.message}` : 'Save failed. Check your Supabase connection.');
-    } finally { setSaving(false); }
+      showNotice(error instanceof Error ? `Save failed: ${error.message}` : 'Could not save settings. Check your connection.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const reset = () => setSettings(structuredClone(defaults));
-  const numberField = (group: 'heartbeat' | 'thresholds' | 'agent', key: string, label: string, min: number, max: number) => (
-    <Field key={key} label={label} type="number" min={min} max={max} value={settings[group][key] as number}
-      onChange={(raw) => updateMap(group, key, Math.max(min, Math.min(max, Number(raw))))} />
+  // Discards unsaved edits by reloading the last saved database values.
+  const cancel = async () => {
+    if (!isDirty) return;
+    setLoading(true);
+    try {
+      const loaded = await loadAdminSettings(defaults);
+      const clean = copySettings(loaded as SettingsData);
+      setSettings(clean);
+      setSavedSettings(clean);
+      setErrors({});
+      showNotice('Unsaved changes discarded.');
+    } catch (error) {
+      showNotice(error instanceof Error ? `Could not reload settings: ${error.message}` : 'Could not reload settings.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Replaces the draft with defaults only after the admin confirms the reset.
+  const reset = () => {
+    if (!window.confirm('Reset all four settings sections to their default values? Save changes to keep this reset.')) return;
+    setSettings(copySettings(defaults));
+    setErrors({});
+    showNotice('Defaults loaded. Save changes to apply them.');
+  };
+
+  // Renders a numeric input and keeps invalid values visible for validation.
+  const numberField = (group: NumericGroup, key: keyof SettingsData[NumericGroup] & string, label: string, min: number, max: number) => (
+    <Field key={key} label={label} type="number" min={min} max={max}
+      value={settings[group][key] as number}
+      error={errors[`${group}.${key}`]}
+      onChange={(raw) => updateMap(group, key, raw.trim() === '' ? Number.NaN : Number(raw))} />
   );
-  const toggleFields = (group: 'security' | 'thresholds' | 'agent') => Object.entries(settings[group])
+
+  // Displays all boolean preferences in the selected section as switches.
+  const toggleFields = (group: 'security' | 'thresholds') => Object.entries(settings[group])
     .filter(([, value]) => typeof value === 'boolean')
     .map(([key, enabled]) => <div key={key} className="flex items-center justify-between gap-5 border-b border-navy-50 py-3 last:border-0">
-      <div><div className="text-sm font-semibold text-navy-800">{labels[key] ?? key}</div><div className="text-xs text-navy-400">{descriptions[key] ?? ''}</div></div>
+      <div>
+        <div className="text-sm font-semibold text-navy-800">{labels[key] ?? key}</div>
+        <div className="text-xs text-navy-400">{descriptions[key] ?? ''}</div>
+      </div>
       <Toggle enabled={enabled as boolean} onChange={() => updateMap(group, key, !enabled)} />
     </div>);
 
-  const activeSection = active;
   return <Layout active="settings" onNavigate={onNavigate} title="Settings" subtitle="Edit administrator preferences and configuration.">
-    <div className="mb-5 flex justify-end gap-3">
-      <Button variant="outline" onClick={reset} disabled={loading || saving}><RotateCcw size={15} /> Reset defaults</Button>
-      <Button onClick={save} disabled={loading || saving}>{saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save changes</Button>
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div className={`text-sm font-medium ${isDirty ? 'text-amber-700' : 'text-navy-400'}`} aria-live="polite">
+        {isDirty ? 'You have unsaved changes' : 'All changes saved'}
+      </div>
+      <div className="flex flex-wrap justify-end gap-3">
+        <Button variant="outline" onClick={cancel} disabled={loading || saving || !isDirty}><X size={15} /> Cancel</Button>
+        <Button variant="outline" onClick={reset} disabled={loading || saving}><RotateCcw size={15} /> Reset defaults</Button>
+        <Button onClick={save} disabled={loading || saving || !isDirty}>
+          {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save changes
+        </Button>
+      </div>
     </div>
     <div className="mb-6 flex items-start gap-3 rounded-xl border border-aisec-200 bg-aisec-50 px-4 py-3 text-sm text-aisec-800">
       <Info size={18} className="mt-0.5 shrink-0 text-aisec-600" />
-      <p>Settings save to your signed-in Supabase account. In demo mode without Supabase, they save only in this browser. Saving these values does not apply policies to endpoint agents.</p>
+      <p>Settings save to your signed-in Supabase account. In demo mode without Supabase, they save in this browser and remain after refresh.</p>
     </div>
-    {notice && <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{notice}</div>}
+    {notice && <div role="status" className={`mb-4 rounded-lg border px-4 py-3 text-sm ${notice.includes('saved') ? 'border-green-200 bg-green-50 text-green-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>{notice}</div>}
     {loading ? <div className="flex items-center gap-2 py-12 text-sm text-navy-500"><Loader2 className="animate-spin" size={18} /> Loading settings…</div> :
       <div className="flex flex-col gap-6 lg:flex-row">
-        <nav className="flex gap-1 overflow-x-auto lg:w-64 lg:flex-col">{sections.map(([id, title]) =>
-          <button key={id} onClick={() => setActive(id)} className={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium ${active === id ? 'bg-white text-aisec-700 shadow-card' : 'text-navy-500 hover:bg-white/60'}`}>{title}</button>)}</nav>
+        <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto lg:w-64 lg:flex-col">
+          {sections.map(([id, title]) => <button key={id} type="button" onClick={() => setActive(id)}
+            className={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium ${active === id ? 'bg-white text-aisec-700 shadow-card' : 'text-navy-500 hover:bg-white/60'}`}>
+            {title}
+          </button>)}
+        </nav>
         <div className="min-w-0 flex-1 space-y-5">
-          {activeSection === 'profile' && <Card title="Administrator profile">
+          {active === 'profile' && <Card title="Administrator profile">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Display name" value={settings.displayName} onChange={(v) => updateTop('displayName', v)} />
-              <Field label="Job title" value={settings.jobTitle} onChange={(v) => updateTop('jobTitle', v)} />
-              <Field label="Email address (profile contact)" value={settings.email} onChange={(v) => updateTop('email', v)} />
-              <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Time zone<select value={settings.profilePreferences.timezone} onChange={(e) => updateMap('profilePreferences', 'timezone', e.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm">{['(UTC+00:00) London','(UTC+01:00) Berlin','(UTC+05:30) Mumbai','(UTC+08:00) Kuala Lumpur','(UTC+10:00) Sydney'].map((x) => <option key={x}>{x}</option>)}</select></label>
-              <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Console language<select value={settings.profilePreferences.language} onChange={(e) => updateMap('profilePreferences', 'language', e.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm">{['English (UK)','English (US)','Bahasa Malaysia','日本語'].map((x) => <option key={x}>{x}</option>)}</select></label>
+              <Field label="Display name" value={settings.displayName} error={errors.displayName} onChange={(value) => updateTop('displayName', value)} />
+              <Field label="Job title" value={settings.jobTitle} error={errors.jobTitle} onChange={(value) => updateTop('jobTitle', value)} />
+              <Field label="Email address (profile contact)" value={settings.email} error={errors.email} onChange={(value) => updateTop('email', value)} />
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Time zone
+                <select value={settings.profilePreferences.timezone} onChange={(event) => updateMap('profilePreferences', 'timezone', event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm">
+                  {['(UTC+00:00) London', '(UTC+01:00) Berlin', '(UTC+05:30) Mumbai', '(UTC+08:00) Kuala Lumpur', '(UTC+10:00) Sydney'].map((value) => <option key={value}>{value}</option>)}
+                </select>
+                {errors.timezone && <span className="text-xs font-normal text-red-600">{errors.timezone}</span>}
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">Console language
+                <select value={settings.profilePreferences.language} onChange={(event) => updateMap('profilePreferences', 'language', event.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm">
+                  {['English (UK)', 'English (US)', 'Bahasa Malaysia', '日本語'].map((value) => <option key={value}>{value}</option>)}
+                </select>
+                {errors.language && <span className="text-xs font-normal text-red-600">{errors.language}</span>}
+              </label>
             </div>
           </Card>}
-          {activeSection === 'security' && <Card title="Security preferences">{toggleFields('security')}</Card>}
-          {activeSection === 'heartbeat' && <Card title="Heartbeat & timeouts"><div className="grid gap-4 sm:grid-cols-2">
-            {numberField('heartbeat','agentIntervalSeconds','Agent heartbeat interval (seconds)',10,300)}
-            {numberField('heartbeat','offlineThresholdSeconds','Offline threshold (seconds)',30,600)}
-            {numberField('heartbeat','sessionTimeoutMinutes','Console session timeout (minutes)',5,480)}
-            {numberField('heartbeat','commandTimeoutSeconds','Command timeout (seconds)',10,600)}
+          {active === 'security' && <Card title="Security preferences">{toggleFields('security')}</Card>}
+          {active === 'heartbeat' && <Card title="Heartbeat & timeouts"><div className="grid gap-4 sm:grid-cols-2">
+            {numberField('heartbeat', 'agentIntervalSeconds', 'Agent heartbeat interval (seconds)', 10, 300)}
+            {numberField('heartbeat', 'offlineThresholdSeconds', 'Offline threshold (seconds)', 30, 600)}
+            {numberField('heartbeat', 'sessionTimeoutMinutes', 'Console session timeout (minutes)', 5, 480)}
+            {numberField('heartbeat', 'commandTimeoutSeconds', 'Command timeout (seconds)', 10, 600)}
           </div></Card>}
-          {activeSection === 'thresholds' && <Card title="Alert thresholds"><div className="grid gap-4 sm:grid-cols-2">
-            {numberField('thresholds','failedLogons','Failed logon attempts',1,100)}
-            {numberField('thresholds','fileModificationsPerMinute','File modifications per minute',10,10000)}
-            {numberField('thresholds','outboundConnectionsPerMinute','Outbound connections per minute',10,5000)}
-            {numberField('thresholds','criticalEscalationMinutes','Critical escalation timer (minutes)',1,1440)}
-            {numberField('thresholds','minimumConfidencePercent','Minimum confidence (%)',1,100)}
-            {numberField('thresholds','alertRetentionDays','Alert retention (days)',30,3650)}
-          </div><div className="pt-3">{toggleFields('thresholds')}</div></Card>}
-          {activeSection === 'agent' && <Card title="Agent configuration"><div className="grid gap-4 sm:grid-cols-2">
-            {(['channel','automaticUpdate','telemetryProfile'] as const).map((key) => {
-              const options = key === 'channel' ? ['Stable','Beta','Insider'] : key === 'automaticUpdate' ? ['Enabled (maintenance window 02:00–04:00)','Disabled','Notify only'] : ['Minimal (process, network)','Balanced (process, file, network, script, logon)','Full (all telemetry sources)'];
-              return <label key={key} className="flex flex-col gap-1.5 text-sm font-medium text-navy-700">{{channel:'Agent channel',automaticUpdate:'Automatic agent update',telemetryProfile:'Telemetry collection profile'}[key]}<select value={settings.agent[key] as string} onChange={(e) => updateMap('agent',key,e.target.value)} className="rounded-lg border border-navy-200 bg-white px-3 py-2.5 text-sm">{options.map((x) => <option key={x}>{x}</option>)}</select></label>;
-            })}
-            {numberField('agent','localBufferMb','Local telemetry buffer (MB)',64,4096)}
-          </div><div className="pt-3">{toggleFields('agent')}</div></Card>}
-          {activeSection === 'system' && <Card title="Data retention"><div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Audit log retention (days)" type="number" min={30} max={3650} value={settings.auditRetentionDays} onChange={(v) => setSettings((s) => ({...s,auditRetentionDays:Math.max(30,Math.min(3650,Number(v)))}))} />
-            <Field label="Telemetry retention (days)" type="number" min={7} max={3650} value={settings.telemetryRetentionDays} onChange={(v) => setSettings((s) => ({...s,telemetryRetentionDays:Math.max(7,Math.min(3650,Number(v)))}))} />
-          </div><p className="text-xs text-navy-400">System health and product information remain demonstration data until connected to real services.</p></Card>}
+          {active === 'thresholds' && <Card title="Alert thresholds">
+            <div className="grid gap-4 sm:grid-cols-2">
+              {numberField('thresholds', 'failedLogons', 'Failed logon attempts', 1, 100)}
+              {numberField('thresholds', 'fileModificationsPerMinute', 'File modifications per minute', 10, 10000)}
+              {numberField('thresholds', 'outboundConnectionsPerMinute', 'Outbound connections per minute', 10, 5000)}
+              {numberField('thresholds', 'criticalEscalationMinutes', 'Critical escalation timer (minutes)', 1, 1440)}
+              {numberField('thresholds', 'minimumConfidencePercent', 'Minimum confidence (%)', 1, 100)}
+              {numberField('thresholds', 'alertRetentionDays', 'Alert retention (days)', 30, 3650)}
+            </div>
+            <div className="pt-3">{toggleFields('thresholds')}</div>
+          </Card>}
         </div>
       </div>}
-    {notice.includes('successfully') && <div className="sr-only"><CheckCircle2 /> Saved</div>}
+    {notice === 'Settings saved.' && <div className="sr-only"><CheckCircle2 /> Settings saved</div>}
   </Layout>;
 }
