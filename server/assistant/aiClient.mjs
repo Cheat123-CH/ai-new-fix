@@ -3,7 +3,11 @@
 export async function generateAnswer(prompt) {
   const apiKey = process.env.GEMINI_API_KEY;
   const model = process.env.GEMINI_MODEL;
-  if (!apiKey || !model) throw new Error('AI provider is not configured.');
+  if (!apiKey || !model) {
+    const error = new Error('AI provider is not configured.');
+    error.code = 'PROVIDER_ERROR';
+    throw error;
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 45_000);
   try {
@@ -13,11 +17,24 @@ export async function generateAnswer(prompt) {
       body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 1400 } }),
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error('AI provider request failed. Check server configuration or provider availability.');
+    if (!response.ok) {
+      const error = new Error('AI provider request failed.');
+      error.code = 'PROVIDER_ERROR';
+      throw error;
+    }
     const result = await response.json();
     const text = result?.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim();
-    if (!text) throw new Error('AI provider returned an empty answer.');
+    if (!text) {
+      const error = new Error('AI provider returned an empty answer.');
+      error.code = 'PROVIDER_ERROR';
+      throw error;
+    }
     return text;
+  } catch (error) {
+    if (error?.name === 'AbortError' || error?.code === 'PROVIDER_ERROR') throw error;
+    const providerError = new Error('AI provider request failed.');
+    providerError.code = 'PROVIDER_ERROR';
+    throw providerError;
   } finally {
     clearTimeout(timeout);
   }
