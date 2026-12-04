@@ -20,16 +20,27 @@ function mergeSettings<T extends SettingsDocument>(defaults: T, stored: Settings
   return merged as T;
 }
 
+// Load the browser copy used by the Keycloak-only prototype when no Supabase session exists.
+function loadLocalSettings<T extends SettingsDocument>(defaults: T): T {
+  try {
+    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+    return stored ? mergeSettings(defaults, JSON.parse(stored) as SettingsDocument) : defaults;
+  } catch {
+    return defaults;
+  }
+}
+
 // Loads a user's saved settings, using defaults for any values not saved yet.
 export async function loadAdminSettings<T extends SettingsDocument>(defaults: T): Promise<T> {
   if (!supabase) {
-    try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-      return stored ? mergeSettings(defaults, JSON.parse(stored) as SettingsDocument) : defaults;
-    } catch {
-      return defaults;
-    }
+    return loadLocalSettings(defaults);
   }
+
+  // This app signs in with Keycloak, so a configured Supabase client may still have no session.
+  // Use browser storage for this prototype instead of making Settings fail to load.
+  const { data: sessionResult, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw sessionError;
+  if (!sessionResult.session) return loadLocalSettings(defaults);
 
   const { data: userResult, error: userError } = await supabase.auth.getUser();
   if (userError) throw userError;
@@ -52,10 +63,17 @@ export async function loadAdminSettings<T extends SettingsDocument>(defaults: T)
   return seeded?.settings ? mergeSettings(defaults, seeded.settings as SettingsDocument) : defaults;
 }
 
-// Saves the supplied settings document to the signed-in user's row, or to
-// browser storage for the no-Supabase demo. Browser storage persists on refresh.
+// Saves to the signed-in Supabase user's row, or locally when using Keycloak-only auth.
 export async function saveAdminSettings(settings: SettingsDocument): Promise<void> {
   if (!supabase) {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(settings));
+    return;
+  }
+
+  // Do not call Supabase as though it shares the Keycloak session; it does not.
+  const { data: sessionResult, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw sessionError;
+  if (!sessionResult.session) {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(settings));
     return;
   }

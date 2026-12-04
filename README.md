@@ -109,7 +109,7 @@ src/
 
 ## Prototype Data
 
-Only the AI Assistant currently calls the Node API. That API serves clearly labelled demo records and sends read-only analysis requests to Gemini; it is not connected to a production security-data store. The rest of the dashboard continues to use representative in-browser data.
+Only the AI Assistant currently calls the Node API. That API serves clearly labelled demo records and sends read-only analysis requests to Gemini; it is not connected to a production security-data store. The rest of the dashboard continues to use representative in-browser data. Settings save to Supabase only when a Supabase user session exists; because app sign-in currently uses Keycloak, settings use browser storage when there is no Supabase session.
 
 New endpoints created through the enrollment flow are stored in browser local storage. Enrollment tokens and agent downloads are demo placeholders, not real server-issued credentials or installer packages.
 
