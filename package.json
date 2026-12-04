@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
-    "assistant:server": "node server/assistant/server.mjs",
+    "assistant:server": "node --env-file=.env server/assistant/server.mjs",
     "db:push": "npx supabase db push",
     "db:reset": "npx supabase db reset",
     "db:start": "npx supabase start",

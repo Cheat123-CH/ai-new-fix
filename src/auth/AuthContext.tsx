@@ -26,6 +26,8 @@ interface AuthContextValue {
   login: () => Promise<void>;
   signOut: () => void;
   accessToken: string | null;
+  updateDisplayName: (displayName: string) => Promise<string | null>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -43,6 +45,18 @@ function getConfig(): KeycloakConfig | null {
 
 function endpoint(config: KeycloakConfig, path: string) {
   return `${config.baseUrl}/realms/${encodeURIComponent(config.realm)}/protocol/openid-connect/${path}`;
+}
+
+function accountEndpoint(config: KeycloakConfig, path = '') {
+  return `${config.baseUrl}/realms/${encodeURIComponent(config.realm)}/account${path}`;
+}
+
+// Return a friendly message for common account API errors without exposing response details.
+function accountRequestError(status: number, action: string) {
+  if (status === 401) return 'Your Keycloak session expired. Sign in again and retry.';
+  if (status === 403) return `Keycloak denied the ${action}. Check that the client has permission to manage the signed-in user's account.`;
+  if (status === 400) return `Keycloak rejected the ${action}. Check the supplied information and your realm's account policies.`;
+  return `Could not ${action}. Check that Keycloak is available and try again.`;
 }
 
 function toBase64Url(bytes: Uint8Array) {
@@ -277,7 +291,84 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.assign(logoutUrl.toString());
   }, [tokens]);
 
-  const value = useMemo(() => ({ user, loading, error, login, signOut, accessToken: tokens?.access_token ?? null }), [user, loading, error, login, signOut, tokens]);
+  // Save the display name to the signed-in user's Keycloak account profile.
+  const updateDisplayName = useCallback(async (displayName: string): Promise<string | null> => {
+    const config = getConfig();
+    if (!config || !tokens?.access_token) return 'You must be signed in to update your profile.';
+    const cleanName = displayName.trim();
+    if (!cleanName) return 'Enter a display name.';
+
+    try {
+      const currentResponse = await fetch(accountEndpoint(config), {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${tokens.access_token}`,
+        },
+      });
+      if (!currentResponse.ok) return accountRequestError(currentResponse.status, 'load the account profile');
+
+      const account = await currentResponse.json() as { firstName?: string; lastName?: string; [key: string]: unknown };
+      const [firstName, ...lastNameParts] = cleanName.split(/\s+/);
+      const updateResponse = await fetch(accountEndpoint(config), {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${tokens.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...account,
+          firstName,
+          lastName: lastNameParts.join(' '),
+        }),
+      });
+      if (!updateResponse.ok) return accountRequestError(updateResponse.status, 'update the account profile');
+
+      setUser((current) => current
+        ? { ...current, user_metadata: { ...current.user_metadata, display_name: cleanName } }
+        : current);
+      return null;
+    } catch {
+      return 'Could not reach Keycloak to update your profile. Check your connection and try again.';
+    }
+  }, [tokens]);
+
+  // Change the password through Keycloak, which validates the current password and realm policy.
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string): Promise<string | null> => {
+    const config = getConfig();
+    if (!config || !tokens?.access_token) return 'You must be signed in to change your password.';
+    if (!currentPassword || !newPassword) return 'Enter both your current and new password.';
+
+    try {
+      const response = await fetch(accountEndpoint(config, '/credentials/password'), {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${tokens.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+          confirmation: newPassword,
+        }),
+      });
+      return response.ok ? null : accountRequestError(response.status, 'change the password');
+    } catch {
+      return 'Could not reach Keycloak to change your password. Check your connection and try again.';
+    }
+  }, [tokens]);
+
+  const value = useMemo(() => ({
+    user,
+    loading,
+    error,
+    login,
+    signOut,
+    accessToken: tokens?.access_token ?? null,
+    updateDisplayName,
+    changePassword,
+  }), [user, loading, error, login, signOut, tokens, updateDisplayName, changePassword]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

@@ -1,9 +1,10 @@
 // Build the assistant page with browser DOM elements instead of React components.
 // The el() helper writes all changing text with textContent so server text stays plain text.
-// MOCK_MODE keeps realistic demo records available while the backend is being built.
+// The UI uses the live API by default. Demo mode is an explicit local preview option.
 import './assistant.css';
 
-const MOCK_MODE = true;
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
+const MOCK_MODE = import.meta.env.VITE_ASSISTANT_MOCK_MODE === 'true';
 const TASKS = [
   { key: 'explain-alert', title: 'Explain Security Alert', description: 'Why an alert was triggered and its supporting evidence.', icon: 'shield' },
   { key: 'endpoint-insights', title: 'Endpoint Security Insights', description: 'Endpoint status, agent health and relevant alerts.', icon: 'monitor' },
@@ -87,6 +88,7 @@ function validateEnvelope(result, task) {
   if (typeof result.model !== 'string' || typeof result.provider !== 'string' || (result.fallback_reason !== null && typeof result.fallback_reason !== 'string')) return false;
   const answer = result.answer;
   if (!isObject(answer) || !stringArray(answer.limitations)) return false;
+  if (result.format === 'text') return typeof answer.text === 'string';
   if (result.format === 'alert') return typeof answer.summary === 'string' && isObject(answer.trigger) && typeof answer.trigger.intro === 'string' && points(answer.trigger.points, 'label', true) && isObject(answer.risk) && ['critical', 'high', 'medium', 'low', 'info'].includes(answer.risk.concern) && typeof answer.risk.headline === 'string' && typeof answer.risk.assessment === 'string';
   if (result.format === 'quarantine') return typeof answer.summary === 'string' && isObject(answer.restoration) && ['high_risk', 'needs_verification', 'lower_risk'].includes(answer.restoration.rating) && typeof answer.restoration.assessment === 'string' && points(answer.considerations, 'label', false) && typeof answer.recommendation === 'string';
   if (result.format === 'briefing') return typeof answer.overview === 'string' && typeof answer.assessment === 'string' && Array.isArray(answer.highlights) && answer.highlights.length > 0 && answer.highlights.every((item) => isObject(item) && typeof item.title === 'string' && typeof item.detail === 'string' && ['critical', 'high', 'medium', 'low', 'info'].includes(item.concern) && cited(item.sources) && item.sources.length > 0);
@@ -197,15 +199,16 @@ export function mountAiAssistant(root, accessToken) {
   function apiError(status, body) {
     if (status === 401) return 'Your Keycloak sign-in is not valid. Sign in again to use the AI Assistant.';
     if (status === 403) return 'Your account does not have permission to use the AI Assistant.';
+    if (isObject(body) && typeof body.message === 'string') return body.message;
     return isObject(body) && isObject(body.error) && typeof body.error.message === 'string' ? body.error.message : `The AI Assistant returned an error (HTTP ${status}).`;
   }
   const api = {
     paths: {
-      data: '/api/ai/data',
-      'explain-alert': '/api/ai/explain-alert',
-      'endpoint-insights': '/api/ai/endpoint-insights',
-      'threat-summary': '/api/ai/threat-summary',
-      'quarantine-guidance': '/api/ai/quarantine-guidance',
+      data: `${API_BASE_URL}/ai/data`,
+      'explain-alert': `${API_BASE_URL}/ai/explain-alert`,
+      'endpoint-insights': `${API_BASE_URL}/ai/endpoint-insights`,
+      'threat-summary': `${API_BASE_URL}/ai/threat-summary`,
+      'quarantine-guidance': `${API_BASE_URL}/ai/quarantine-guidance`,
     },
     async request(route, options = {}) {
       if (MOCK_MODE) {
@@ -217,10 +220,19 @@ export function mountAiAssistant(root, accessToken) {
         return mockResult(options.task, options.params);
       }
       const headers = { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) };
-      const response = await fetch(route, { method: options.method || 'GET', headers, body: options.body ? JSON.stringify(options.body) : undefined, signal: controller.signal });
-      let body = null; try { body = await response.json(); } catch { /* malformed body gets a safe HTTP error below */ }
-      if (!response.ok) throw Object.assign(new Error(apiError(response.status, body)), { status: response.status, retryable: response.status >= 500 || response.status === 429 });
-      return body;
+      let response;
+      try {
+        response = await fetch(route, { method: options.method || 'GET', headers, body: options.body ? JSON.stringify(options.body) : undefined, signal: controller.signal });
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        throw Object.assign(new Error('Cannot reach the Assistant API. Confirm the backend is running, then retry.'), { retryable: true });
+      }
+      let payload = null; try { payload = await response.json(); } catch { /* malformed body gets a safe HTTP error below */ }
+      if (!response.ok || !isObject(payload) || payload.success !== true) {
+        const message = response.ok ? 'The API returned an invalid response.' : apiError(response.status, payload);
+        throw Object.assign(new Error(message), { status: response.status, retryable: response.status >= 500 || response.status === 429 });
+      }
+      return payload.data;
     },
     data() { return this.request(this.paths.data); },
     task(task, params, mockScenario) { return this.request(this.paths[task], { method: 'POST', task, params, body: params, mockScenario }); },
@@ -271,7 +283,9 @@ export function mountAiAssistant(root, accessToken) {
     const card = cardSection('ai-assistant-answer', result.format === 'briefing' ? 'AI briefing' : 'AI analysis', 'activity');
     card.append(el('p', 'ai-assistant-ai-label', 'AI-generated · verify before acting'));
     const answer = result.answer;
-    if (result.format === 'alert') {
+    if (result.format === 'text') {
+      card.append(el('h4', 'ai-assistant-answer-heading', 'Analysis'), el('p', 'ai-assistant-answer-text', answer.text));
+    } else if (result.format === 'alert') {
       card.append(el('h4', 'ai-assistant-answer-heading', 'Summary'), el('p', 'ai-assistant-answer-text', answer.summary));
       card.append(el('h4', 'ai-assistant-answer-heading', 'Why this alert was triggered'), el('p', 'ai-assistant-answer-text', answer.trigger.intro));
       const points = el('ul', 'ai-assistant-point-list'); answer.trigger.points.forEach((point) => { const li = el('li', 'ai-assistant-point-item'); li.append(el('strong', 'ai-assistant-point-label', `${point.label}: `), document.createTextNode(point.detail)); renderCitations(li, point.sources); points.append(li); }); card.append(points);
@@ -620,7 +634,7 @@ export function mountAiAssistant(root, accessToken) {
       preview.append(el('p', 'ai-assistant-preview-summary', `${alerts.length} recorded alert${alerts.length === 1 ? '' : 's'} in the selected period and scope.`));
       preview.append(el('p', 'ai-assistant-preview-scope', `${department.value === 'All' ? 'All departments' : department.value} · ${endpointOptions.value === 'All' ? `${endpoints.length} endpoints` : endpoints[0]?.hostname || 'Selected endpoint'}`));
       if (!alerts.length) {
-        preview.append(el('p', 'ai-assistant-muted', 'No alerts in this period and scope. Security events are checked when you run the summary.'));
+        preview.append(el('p', 'ai-assistant-muted', 'No alerts in this period and scope. The demo API has no event feed, so summaries cover alerts only.'));
       } else {
         const list = el('ul', 'ai-assistant-preview-alerts');
         alerts.slice(0, 6).forEach((record) => {
@@ -689,7 +703,25 @@ export function mountAiAssistant(root, accessToken) {
     });
     tabs.append(button);
   });
-  async function loadData() { if (MOCK_MODE) { data = { alerts: MOCK_DATA.alerts, endpoints: MOCK_DATA.endpoints, quarantine: MOCK_DATA.quarantine }; renderTask(); return; } setLoading(left, 'Loading security records…'); try { const result = await api.data(); data = { alerts: Array.isArray(result.alerts) ? result.alerts : [], endpoints: Array.isArray(result.endpoints) ? result.endpoints : [], quarantine: Array.isArray(result.quarantine) ? result.quarantine : [] }; renderTask(); } catch (error) { setError(right, error instanceof Error ? error.message : 'Could not load assistant records.', () => loadData()); } }
+  // Load records from the authenticated backend and show a useful retry state on failure.
+  async function loadData() {
+    if (MOCK_MODE) {
+      data = { alerts: MOCK_DATA.alerts, endpoints: MOCK_DATA.endpoints, quarantine: MOCK_DATA.quarantine };
+      renderTask();
+      return;
+    }
+    setLoading(left, 'Loading security records…');
+    try {
+      const result = await api.data();
+      if (!isObject(result) || !Array.isArray(result.alerts) || !Array.isArray(result.endpoints) || !Array.isArray(result.quarantine)) {
+        throw new Error('The API response is missing alerts, endpoints, or quarantine records.');
+      }
+      data = { alerts: result.alerts, endpoints: result.endpoints, quarantine: result.quarantine };
+      renderTask();
+    } catch (error) {
+      setError(right, error instanceof Error ? error.message : 'Could not load assistant records.', () => loadData());
+    }
+  }
   void loadData();
   return () => { controller.abort(); handlers.forEach((remove) => remove()); clear(root); root.className = ''; };
 }

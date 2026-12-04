@@ -8,7 +8,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { loadAdminSettings, saveAdminSettings } from '@/data/adminSettings';
 import { supabase } from '@/lib/supabase';
 
-interface SettingsData {
+interface SettingsData extends Record<string, unknown> {
   displayName: string;
   jobTitle: string;
   email: string;
@@ -125,7 +125,7 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
     let mounted = true;
     loadAdminSettings(defaults).then((loaded) => {
       if (!mounted) return;
-      const clean = normalizeLoadedSettings(loaded as SettingsData);
+      const clean = normalizeLoadedSettings(loaded);
       setSettings(clean); setSavedSettings(clean);
     }).catch((error: unknown) => { if (mounted) setNotice(error instanceof Error ? `Could not load settings: ${error.message}` : 'Could not load settings.'); })
       .finally(() => { if (mounted) setLoading(false); });
@@ -174,7 +174,7 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
   const cancel = async () => {
     if (!isDirty) return;
     setLoading(true);
-    try { const clean = normalizeLoadedSettings(await loadAdminSettings(defaults) as SettingsData); setSettings(clean); setSavedSettings(clean); setErrors({}); showNotice('Unsaved changes discarded.'); }
+    try { const clean = normalizeLoadedSettings(await loadAdminSettings(defaults)); setSettings(clean); setSavedSettings(clean); setErrors({}); showNotice('Unsaved changes discarded.'); }
     catch (error) { showNotice(error instanceof Error ? `Could not reload settings: ${error.message}` : 'Could not reload settings.'); }
     finally { setLoading(false); }
   };
@@ -238,9 +238,12 @@ export default function Settings({ onNavigate }: { onNavigate: (page: PageKey) =
   };
 
   // Renders a bounded numeric settings input.
-  const numberField = (group: NumericGroup, key: string, label: string, min: number, max: number) => (
-    <Field key={key} label={label} type="number" min={min} max={max} value={settings[group][key]} error={errors[`${group}.${key}`]} onChange={(raw) => updateMap(group, key, raw.trim() === '' ? Number.NaN : Number(raw))} />
-  );
+  const numberField = (group: NumericGroup, key: string, label: string, min: number, max: number) => {
+    const value = settings[group][key];
+    return (
+      <Field key={key} label={label} type="number" min={min} max={max} value={typeof value === 'number' ? value : Number.NaN} error={errors[`${group}.${key}`]} onChange={(raw) => updateMap(group, key, raw.trim() === '' ? Number.NaN : Number(raw))} />
+    );
+  };
 
   // Renders boolean preference switches in the selected section.
   const toggleFields = (group: 'security' | 'thresholds') => Object.entries(settings[group]).filter(([, value]) => typeof value === 'boolean').map(([key, enabled]) => (
