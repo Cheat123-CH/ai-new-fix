@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings | AI-SEC Endpoint Protection</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    /* Theme colors, spacing, and card shape shared by the page. */
+    :root{--page:#f8fafc;--white:#fff;--panel:#f8fafc;--ink:#0f172a;--body:#334155;--muted:#94a3b8;--line:#e5e7eb;--accent:#2563eb;--accent-pale:#eff6ff;--green:#15803d;--green-pale:#f0fdf4;--red:#dc2626;--radius:16px;--gap:24px;--shadow:0 4px 18px rgb(15 23 42 / 4%)}
+    *{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--body);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}button,input{font:inherit}button{cursor:pointer}.page{width:min(100% - 40px,1060px);margin:auto;padding:44px 0 70px}.page-title{margin:0;color:var(--ink);font-size:32px;letter-spacing:-.04em}.page-intro{margin:8px 0 26px;color:var(--muted);font-size:14px;line-height:1.6}
+    .card{margin-bottom:var(--gap);overflow:hidden;border:1px solid var(--line);border-radius:var(--radius);background:var(--white);box-shadow:var(--shadow)}.head{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:22px 24px}.head-left{display:flex;align-items:center;gap:14px}.tile{display:grid;width:44px;height:44px;flex:0 0 44px;place-items:center;border-radius:12px;background:var(--accent-pale);color:var(--accent)}svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.head h2{margin:0;color:var(--ink);font-size:17px;font-weight:600}.head p{margin:5px 0 0;color:var(--muted);font-size:13px}.divider{height:1px;background:var(--line)}.body{padding:22px 24px 24px}.outline,.primary{display:inline-flex;min-height:42px;align-items:center;justify-content:center;gap:8px;padding:0 14px;border:1px solid #cbd5e1;border-radius:10px;background:white;color:var(--body);font-size:13px;font-weight:600}.outline:hover{background:#f8fbff;border-color:#93c5fd}.primary{border-color:var(--accent);background:var(--accent);color:white}.primary:hover{background:#1d4ed8}.outline:disabled,.primary:disabled{cursor:wait;opacity:.7}
+    .info-panel{overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.info-grid,.form-grid,.password-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.info-item{min-width:0;padding:17px 19px;border-bottom:1px solid var(--line)}.info-item:nth-child(odd){border-right:1px solid var(--line)}.info-item:nth-last-child(-n+2){border-bottom:0}.label{display:block;margin-bottom:8px;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.075em;text-transform:uppercase}.value{display:block;overflow-wrap:anywhere;color:var(--ink);font-size:15px;font-weight:600;line-height:1.5}.form-grid{gap:22px 20px}.field{min-width:0}.field label{display:block;margin-bottom:8px;color:var(--body);font-size:13px;font-weight:600}.input-wrap{position:relative}.field input{width:100%;height:48px;padding:0 52px 0 14px;border:1px solid #cbd5e1;border-radius:12px;outline:none;background:white;color:var(--ink);font-size:15px}.field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgb(37 99 235 / 13%)}.field input[aria-invalid=true]{border-color:var(--red)}.field input.password{padding-right:14px}.suffix{position:absolute;top:50%;right:14px;transform:translateY(-50%);color:var(--muted);font-size:13px;pointer-events:none}.helper{margin:8px 0 0;color:var(--muted);font-size:12px;line-height:1.5}.error{margin:6px 0 0;color:var(--red);font-size:12px}.error:empty{display:none}.actions{display:flex;justify-content:flex-end;margin-top:20px}.security-section+.security-section{margin-top:24px;padding-top:22px;border-top:1px solid var(--line)}.security-section h3{margin:0;color:var(--ink);font-size:14px}.security-section>p{margin:7px 0 16px;color:var(--muted);font-size:12px;line-height:1.6}.password-grid{gap:16px}.note{margin-top:14px;padding:12px 14px;border:1px solid #dbeafe;border-radius:10px;background:#f8fbff;color:#475569;font-size:12px;line-height:1.6}.mfa-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:15px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.mfa-copy{display:flex;gap:12px}.mfa-copy .tile{width:38px;height:38px;flex-basis:38px}.mfa-copy strong{color:var(--ink);font-size:13px}.mfa-copy p{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.5}.pill{flex:0 0 auto;padding:6px 9px;border:1px solid var(--line);border-radius:999px;background:white;color:var(--muted);font-size:11px;font-weight:600}.toast{position:fixed;right:24px;bottom:24px;z-index:5;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 32px);padding:13px 16px;transform:translateY(12px);border:1px solid #bbf7d0;border-radius:12px;background:var(--green-pale);box-shadow:0 12px 32px rgb(15 23 42 / 12%);color:var(--green);font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}.toast.show{transform:translateY(0);opacity:1}.toast.info{border-color:#bfdbfe;background:#eff6ff;color:#1d4ed8}.toast.error{border-color:#fecaca;background:#fef2f2;color:var(--red)}.spinner{width:16px;height:16px;border:2px solid rgb(37 99 235 / 25%);border-top-color:var(--accent);border-radius:50%;animation:spin .65s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+    @media(max-width:700px){.page{width:min(100% - 28px,560px);padding-top:28px}.head{align-items:flex-start;padding:18px}.body{padding:18px}.info-grid,.form-grid,.password-grid{grid-template-columns:1fr}.info-item:nth-child(odd){border-right:0}.info-item:nth-last-child(2){border-bottom:1px solid var(--line)}.info-item:last-child{border-bottom:0}.info-item{padding:15px}.mfa-row{flex-direction:column}}
+  </style>
+</head>
+<body>
+  <main class="page">
+    <!-- Page title and short explanation. -->
+    <header><h1 class="page-title">Settings</h1><p class="page-intro">Manage system information, data retention, and administrator security.</p></header>
+
+    <!-- System Information card with read-only platform details. -->
+    <section class="card" aria-labelledby="system-title">
+      <div class="head"><div class="head-left"><div class="tile" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></svg></div><div><h2 id="system-title">System Information</h2><p>Management server and platform build</p></div></div>
+        <button class="outline" id="health-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span id="health-label">Run health check</span></button>
+      </div><div class="divider"></div>
+      <div class="body"><div class="info-panel"><div class="info-grid">
+        <div class="info-item"><span class="label">Product</span><span class="value">AI-SEC Endpoint Protection</span></div>
+        <div class="info-item"><span class="label">Management server version</span><span class="value">v1.0.0 (build 2026.10.14)</span></div>
+        <div class="info-item"><span class="label">Agent version (latest)</span><span class="value">v1.0.0</span></div>
+        <div class="info-item"><span class="label">Console deployment</span><span class="value">On-premises, SME SOC</span></div>
+        <div class="info-item"><span class="label">Database</span><span class="value">PostgreSQL 16 · telemetry + audit</span></div>
+        <div class="info-item"><span class="label">Telemetry ingest rate</span><span class="value">~1,240 events / min (sample)</span></div>
+        <div class="info-item"><span class="label">Licence status</span><span class="value">Evaluation — Capstone 2 prototype</span></div>
+        <div class="info-item"><span class="label">Last configuration sync</span><span class="value" id="last-sync">Just now</span></div>
+      </div></div></div>
+    </section>
+
+    <!-- Retention values save in this browser and remain after refresh. -->
+    <section class="card" aria-labelledby="retention-title">
+      <div class="head"><div class="head-left"><div class="tile" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2 id="retention-title">Data &amp; Retention</h2><p>Audit and telemetry storage policy</p></div></div></div>
+      <div class="divider"></div><div class="body"><form id="retention-form" novalidate><div class="form-grid">
+        <div class="field"><label for="audit-days">Audit log retention</label><div class="input-wrap"><input id="audit-days" type="number" value="365" min="1" max="3650" step="1" inputmode="numeric" aria-describedby="audit-help audit-error"><span class="suffix">days</span></div><p class="helper" id="audit-help">Days before audit records are archived</p><p class="error" id="audit-error" aria-live="polite"></p></div>
+        <div class="field"><label for="telemetry-days">Telemetry retention</label><div class="input-wrap"><input id="telemetry-days" type="number" value="90" min="1" max="3650" step="1" inputmode="numeric" aria-describedby="telemetry-help telemetry-error"><span class="suffix">days</span></div><p class="helper" id="telemetry-help">Days before raw telemetry is purged</p><p class="error" id="telemetry-error" aria-live="polite"></p></div>
+      </div><div class="actions"><button class="primary" type="submit">Save retention settings</button></div></form></div>
+    </section>
+
+    <!-- Security controls provide password validation and an MFA setup entry point. -->
+    <section class="card" aria-labelledby="security-title">
+      <div class="head"><div class="head-left"><div class="tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div><div><h2 id="security-title">Security &amp; Privacy</h2><p>Protect administrator access and account credentials</p></div></div></div>
+      <div class="divider"></div><div class="body">
+        <section class="security-section"><h3>Change password</h3><p>Enter your current password and choose a new one for your administrator account.</p>
+          <form id="password-form" novalidate><div class="password-grid">
+            <div class="field password"><label for="old-password">Current password</label><input class="password" id="old-password" type="password" autocomplete="current-password"><p class="error" id="old-error"></p></div>
+            <div class="field password"><label for="new-password">New password</label><input class="password" id="new-password" type="password" autocomplete="new-password"><p class="error" id="new-error"></p></div>
+            <div class="field password"><label for="confirm-password">Confirm new password</label><input class="password" id="confirm-password" type="password" autocomplete="new-password"><p class="error" id="confirm-error"></p></div>
+          </div><div class="note">A connected authentication service is required to change a real account password. This standalone page does not store passwords.</div><div class="actions"><button class="primary" type="submit">Update password</button></div></form>
+        </section>
+        <section class="security-section"><h3>Multi-factor authentication</h3><p>Add an authenticator app as a second step when signing in.</p>
+          <div class="mfa-row"><div class="mfa-copy"><div class="tile" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div><div><strong>Authenticator app</strong><p>Use an authenticator app to generate one-time sign-in codes.</p></div></div><span class="pill" id="mfa-status">Not configured</span></div>
+          <div class="note">MFA must be enrolled through a connected authentication service. This standalone page cannot enable account-level MFA.</div><div class="actions"><button class="outline" id="mfa-button" type="button">Set up MFA</button></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <!-- Small status notification in the bottom-right corner. -->
+  <div class="toast" id="toast" role="status" aria-live="polite"><svg id="toast-icon" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><span id="toast-message"></span></div>
+
+  <script>
+    // These keys keep this standalone demo's settings in the current browser.
+    const RETENTION_KEY = "aisec-retention-settings";
+    const SYNC_KEY = "aisec-last-configuration-sync";
+    const auditInput = document.getElementById("audit-days");
+    const telemetryInput = document.getElementById("telemetry-days");
+    let toastTimer;
+
+    // Shows a temporary message in the lower-right corner.
+    function showToast(message, type = "success") {
+      const toast = document.getElementById("toast");
+      document.getElementById("toast-message").textContent = message;
+      toast.className = `toast show ${type === "success" ? "" : type}`;
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => toast.classList.remove("show"), 3500);
+    }
+
+    // Formats a date using this browser's local time zone.
+    function formatTime(date) {
+      return date.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    }
+
+    // Loads values saved on this browser when the page starts.
+    function loadSavedValues() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(RETENTION_KEY) || "null");
+        if (saved && Number.isInteger(saved.auditDays)) auditInput.value = saved.auditDays;
+        if (saved && Number.isInteger(saved.telemetryDays)) telemetryInput.value = saved.telemetryDays;
+        const sync = localStorage.getItem(SYNC_KEY);
+        if (sync) document.getElementById("last-sync").textContent = formatTime(new Date(sync));
+      } catch { /* Keep the HTML defaults if storage is unavailable or invalid. */ }
+    }
+
+    // Validates a whole-number retention value from 1 through 3650.
+    function validateDays(input, errorId) {
+      const error = document.getElementById(errorId);
+      const value = input.value.trim();
+      const number = Number(value);
+      let message = "";
+      if (!value) message = "Enter a number of days.";
+      else if (!Number.isInteger(number)) message = "Enter a whole number of days.";
+      else if (number < 1 || number > 3650) message = "Enter a value from 1 to 3650 days.";
+      error.textContent = message;
+      if (message) input.setAttribute("aria-invalid", "true");
+      else input.removeAttribute("aria-invalid");
+      return !message;
+    }
+
+    // Simulates a health check, updates last sync, and shows its result.
+    document.getElementById("health-button").addEventListener("click", function () {
+      const button = this;
+      button.disabled = true;
+      button.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>Checking systems…</span>';
+      window.setTimeout(() => {
+        const now = new Date();
+        document.getElementById("last-sync").textContent = formatTime(now);
+        try { localStorage.setItem(SYNC_KEY, now.toISOString()); } catch { /* The display still updates. */ }
+        button.disabled = false;
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span id="health-label">Run health check</span>';
+        showToast("All systems healthy");
+      }, 1500);
+    });
+
+    // Validates both numbers and saves them in browser storage.
+    document.getElementById("retention-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const auditValid = validateDays(auditInput, "audit-error");
+      const telemetryValid = validateDays(telemetryInput, "telemetry-error");
+      if (!auditValid || !telemetryValid) { showToast("Please correct the highlighted values.", "error"); return; }
+      try {
+        localStorage.setItem(RETENTION_KEY, JSON.stringify({ auditDays: Number(auditInput.value), telemetryDays: Number(telemetryInput.value) }));
+        showToast("Retention settings saved in this browser.");
+      } catch { showToast("Browser storage is unavailable; settings were not saved.", "error"); }
+    });
+
+    // Clears or updates field feedback while a number is being edited.
+    auditInput.addEventListener("input", () => validateDays(auditInput, "audit-error"));
+    telemetryInput.addEventListener("input", () => validateDays(telemetryInput, "telemetry-error"));
+
+    // Checks password fields but never saves a real password in this static demo.
+    document.getElementById("password-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const oldPassword = document.getElementById("old-password");
+      const newPassword = document.getElementById("new-password");
+      const confirmPassword = document.getElementById("confirm-password");
+      document.getElementById("old-error").textContent = oldPassword.value ? "" : "Enter your current password.";
+      document.getElementById("new-error").textContent = newPassword.value.length >= 8 ? "" : "Use at least 8 characters.";
+      document.getElementById("confirm-error").textContent = confirmPassword.value === newPassword.value ? "" : "The new passwords do not match.";
+      if (!oldPassword.value || newPassword.value.length < 8 || confirmPassword.value !== newPassword.value) {
+        showToast("Please check the password fields.", "error"); return;
+      }
+      showToast("Connect an authentication service to securely change your password.", "info");
+      event.target.reset();
+    });
+
+    // Explains that real MFA setup needs a connected authentication provider.
+    document.getElementById("mfa-button").addEventListener("click", () => showToast("MFA setup requires a connected authentication service.", "info"));
+
+    // Restore saved retention and sync details on page load.
+    loadSavedValues();
+  </script>
+</body>
+</html>
